@@ -10,12 +10,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { parseEmail, parseAuthResults, parseAddress } from "../lib/parser.js";
-import { analyze } from "../lib/analyzer.js";
-import { narrate } from "../lib/summary.js";
-import { buildIOCs, iocsToCsv } from "../lib/ioc.js";
-import { defang, refang } from "../lib/defang.js";
-import { detectScams } from "../lib/scams.js";
+import { parseEmail, parseAuthResults, parseAddress } from "../core/parser.js";
+import { analyze } from "../core/analyzer.js";
+import { narrate } from "../core/summary.js";
+import { buildIOCs, iocsToCsv } from "../core/ioc.js";
+import { defang, refang } from "../core/defang.js";
+import { detectScams } from "../core/scams.js";
 import { asString, asReportId, asObject } from "../lib/validate.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));

@@ -6,11 +6,32 @@
 // The directions differ only by CSS tokens (set via a class on #root) and a few
 // layout details — all logic, data, and markup are shared.
 
+import { analyze } from "/core/analyzer.js";
+import { narrate } from "/core/summary.js";
+import { SAMPLES, getSample } from "/core/samples.js";
+import { buildIOCs, iocsToCsv } from "/core/ioc.js";
+
 const root = document.getElementById("root");
 const toastEl = document.getElementById("toast");
 const themeMeta = document.getElementById("themeColor");
 
 const state = { report: null, direction: "b" };
+
+// ---------- local history (this device only) ----------
+const HISTORY_KEY = "pfd:history";
+const HISTORY_MAX = 25;
+function historyList() {
+  try { return JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]"); } catch { return []; }
+}
+function historySave(rep) {
+  const all = historyList().filter((r) => r.id !== rep.id);
+  all.unshift(rep);
+  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(all.slice(0, HISTORY_MAX))); } catch {}
+}
+function historyGet(id) { return historyList().find((r) => r.id === id) || null; }
+function newLocalId() {
+  return (crypto.randomUUID && crypto.randomUUID()) || `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+}
 
 // ---------- helpers ----------
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -156,10 +177,19 @@ async function render() {
   else if (active === "history") renderHistory();
 }
 
-async function loadReport(id) {
-  const r = await api(`/api/report/${encodeURIComponent(id)}`);
-  state.report = r;
+function analyzeLocal(raw) {
+  // Runs entirely in this page: no request, no upload.
+  const result = analyze(raw, {});
+  result.summary = narrate(result);
+  return result;
+}
+
+function loadReport(id) {
+  const rep = historyGet(id);
+  if (!rep) throw new Error("That report is not stored on this device.");
+  state.report = rep;
   sessionStorage.setItem("pfd:lastId", id);
+  return rep;
 }
 
 // ---------- shared components ----------
@@ -264,14 +294,23 @@ function scamCard(res) {
   </div>`;
 }
 
+function download(name, text, type) {
+  const blob = new Blob([text], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
 function exportCard(rep) {
   const id = esc(rep.id);
   return `<div class="card">
     <h2 class="sec" style="margin-bottom:6px">Export indicators</h2>
-    <p class="note" style="margin-bottom:14px">Every domain, URL (defanged), address, hop IP and attachment in this message, as CSV for a ticket or JSON for a SIEM.</p>
+    <p class="note" style="margin-bottom:14px">Every domain, URL (defanged), address, hop IP and attachment in this message, as CSV for a ticket or JSON for a SIEM. Built in this page from the report on screen.</p>
     <div class="row">
-      <a class="btn" href="${base(state.direction)}/api/report/${id}/export.csv" download>${I.arrow}<span>Download CSV</span></a>
-      <a class="btn" href="${base(state.direction)}/api/report/${id}/export.json" download>${I.arrow}<span>Download JSON</span></a>
+      <button class="btn" data-export="csv">${I.arrow}<span>Download CSV</span></button>
+      <button class="btn" data-export="json">${I.arrow}<span>Download JSON</span></button>
     </div>
   </div>`;
 }
@@ -428,7 +467,7 @@ function readFile(file, rawEl) {
 async function loadSamples() {
   const el = document.getElementById("samples");
   try {
-    const samples = await api("/api/samples");
+    const samples = SAMPLES.map(({ key, name, blurb, expected }) => ({ key, name, blurb, expected }));
     const dotColor = { phishing: "var(--phish)", suspicious: "var(--susp)", clean: "var(--clean)" };
     el.innerHTML = samples.map((s) => `
       <button class="sample" data-sample="${esc(s.key)}">
@@ -437,7 +476,7 @@ async function loadSamples() {
         <span class="s-go">${I.arrow}</span>
       </button>`).join("");
     el.querySelectorAll("[data-sample]").forEach((b) => b.addEventListener("click", async () => {
-      try { const s = await api(`/api/sample/${b.getAttribute("data-sample")}`); runAnalyze(s.raw); }
+      try { runAnalyze(getSample(b.getAttribute("data-sample")).raw); }
       catch (e) { toast(e.message); }
     }));
   } catch (e) {
@@ -450,9 +489,11 @@ async function runAnalyze(raw) {
   if (!raw) return toast("Paste an email first");
   showLoader();
   try {
-    const data = await api("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ raw }) });
-    state.report = { id: data.id, createdAt: data.createdAt, result: data.result, enriched: data.enriched };
-    sessionStorage.setItem("pfd:lastId", state.report.id);
+    const result = analyzeLocal(raw);
+    const rep = { id: newLocalId(), createdAt: new Date().toISOString(), label: "local", enriched: false, result };
+    historySave(rep);
+    state.report = rep;
+    sessionStorage.setItem("pfd:lastId", rep.id);
     go("/verdict");
   } catch (e) { toast(e.message); render(); }
 }
@@ -461,9 +502,9 @@ function showLoader() {
   paint("intake", `<div class="card"><div class="loader">
     <div class="spinner"></div>
     <div class="l-step" id="lstep">Parsing headers…</div>
-    <div class="l-sub">Checking authentication, links and domains. Live link checks use a short timeout.</div>
+    <div class="l-sub">Analysing on this device. Nothing is uploaded.</div>
   </div></div>`, { showNav: true });
-  const steps = ["Parsing headers…", "Evaluating SPF, DKIM and DMARC…", "Checking sender alignment…", "Following links and redirects…", "Looking up domain age…", "Weighing the evidence…"];
+  const steps = ["Parsing headers…", "Evaluating SPF, DKIM and DMARC…", "Checking sender alignment…", "Reading every link…", "Matching scam patterns…", "Weighing the evidence…"];
   let i = 0; const el = document.getElementById("lstep");
   showLoader._t = setInterval(() => { i = (i + 1) % steps.length; if (el) el.textContent = steps[i]; }, 850);
   window.addEventListener("popstate", () => clearInterval(showLoader._t), { once: true });
@@ -489,7 +530,7 @@ function renderVerdict() {
     ${exportCard(rep)}
     <div class="card">
       <h2 class="sec" style="margin-bottom:6px">Share this report</h2>
-      <p class="note" style="margin-bottom:14px">Anyone with the link can open a read-only copy of this analysis.</p>
+      <p class="note" style="margin-bottom:14px">Reports stay in this browser. The link opens this report on this device; it is not uploaded anywhere.</p>
       <div class="row">
         <button class="btn primary grow" id="shareBtn">${I.share}<span>Copy link</span></button>
         <a class="btn" id="openReport" href="${base(state.direction)}/r/${esc(rep.id)}" target="_blank" rel="noopener">Open report</a>
@@ -573,10 +614,7 @@ function renderLinks() {
 // ---------- History ----------
 async function renderHistory() {
   paint("history", `<p class="eyebrow">Saved analyses</p><h1 class="title">History</h1><div class="card"><p class="tiny">Loading…</p></div>`);
-  let hist = [];
-  try { hist = await api("/api/history"); } catch (e) {
-    return paint("history", `<p class="eyebrow">Saved analyses</p><h1 class="title">History</h1><div class="card"><p class="tiny">${esc(e.message)}</p></div>`);
-  }
+  const hist = historyList();
   const rows = hist.map((h) => `
     <button class="hist-item" data-hid="${esc(h.id)}">
       <span class="hist-dot ${h.verdict}"></span>
@@ -586,11 +624,11 @@ async function renderHistory() {
   paint("history", `
     <p class="eyebrow">Saved analyses</p>
     <h1 class="title">History</h1>
-    <p class="subtitle">${hist.length} past ${hist.length === 1 ? "analysis" : "analyses"}. Open any to revisit its report.</p>
+    <p class="subtitle">${hist.length} past ${hist.length === 1 ? "analysis" : "analyses"}, kept in this browser only. Open any to revisit its report.</p>
     ${hist.length ? `<div class="card"><div class="hist">${rows}</div></div>` : emptyHtml("No analyses yet. Run one from the Intake screen.")}
   `);
   document.querySelectorAll("[data-hid]").forEach((el) => el.addEventListener("click", async () => {
-    try { await loadReport(el.getAttribute("data-hid")); go("/verdict"); } catch (e) { toast(e.message); }
+    try { loadReport(el.getAttribute("data-hid")); go("/verdict"); } catch (e) { toast(e.message); }
   }));
 }
 
@@ -612,12 +650,10 @@ async function renderShared() {
   paint("intake", `<div class="card"><div class="loader"><div class="spinner"></div><div class="l-step">Checking the shared message…</div></div></div>`);
 
   try {
-    const quick = await api("/api/quick", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ subject: title, text: content, source: "share" }),
-    });
-    const rep = await api(`/api/report/${encodeURIComponent(quick.id)}`);
+    const raw = `From: (shared message)\nSubject: ${title || "(no subject)"}\n\n${content}`;
+    const result = analyzeLocal(raw);
+    const rep = { id: newLocalId(), createdAt: new Date().toISOString(), label: "share", enriched: false, result };
+    historySave(rep);
     state.report = rep;
     sessionStorage.setItem("pfd:lastId", rep.id);
     history.replaceState({}, "", "/verdict");
@@ -632,9 +668,9 @@ async function renderReport(id) {
   state.direction = parseLocation().direction;
   paint("", `<div class="card"><div class="loader"><div class="spinner"></div><div class="l-step">Loading report…</div></div></div>`, { showNav: false });
   let rep;
-  try { rep = await api(`/api/report/${encodeURIComponent(id)}`); }
+  try { rep = historyGet(id); if (!rep) throw new Error("missing"); }
   catch {
-    return paint("", `${emptyHtml("This report was not found. It may have been deleted.")}<div class="row" style="justify-content:center"><a class="btn" data-go="/">Analyze an email</a></div>`, { showNav: false });
+    return paint("", `${emptyHtml("This report is not stored on this device. Reports live in the browser that made them, so a link only works there.")}<div class="row" style="justify-content:center"><a class="btn" data-go="/">Analyze an email</a></div>`, { showNav: false });
   }
   const res = rep.result, p = res.parsed;
   document.title = `${verdictLabel(res.verdict, res)} · ${res.confidence}% — Forensic report`;
@@ -662,3 +698,13 @@ if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
 }
 render();
+
+// Export buttons are delegated so they work on any screen that renders the card.
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-export]");
+  if (!btn || !state.report) return;
+  const kind = btn.getAttribute("data-export");
+  const bundle = buildIOCs(state.report);
+  if (kind === "csv") download(`phishdesk-${state.report.id}.csv`, iocsToCsv(bundle), "text/csv;charset=utf-8");
+  else download(`phishdesk-${state.report.id}.json`, JSON.stringify(bundle, null, 2), "application/json");
+});

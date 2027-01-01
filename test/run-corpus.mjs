@@ -16,7 +16,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { analyze } from "../lib/analyzer.js";
+import { analyze } from "../core/analyzer.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CORPUS = path.join(__dirname, "..", "corpus");

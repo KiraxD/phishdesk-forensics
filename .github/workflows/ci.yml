@@ -19,7 +19,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Unit tests
-        run: node --test test/
+        run: node --test test/unit.test.mjs
       - name: Corpus accuracy
         run: node test/run-corpus.mjs --fail-under 0.90
       - name: Boot the server and check the API

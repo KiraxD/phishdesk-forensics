@@ -2,12 +2,23 @@
 // Caches the static shell so the UI installs and opens on a phone offline.
 // API responses are always network-first (never cache analyses).
 
-const CACHE = "pfd-shell-v4";
+const CACHE = "pfd-shell-v5";
 const SHELL = [
   "/",
   "/index.html",
   "/style.css",
   "/app.js",
+  "/core/analyzer.js",
+  "/core/parser.js",
+  "/core/links.js",
+  "/core/attachments.js",
+  "/core/auth.js",
+  "/core/scams.js",
+  "/core/defang.js",
+  "/core/homoglyph.js",
+  "/core/ioc.js",
+  "/core/summary.js",
+  "/core/samples.js",
   "/manifest.webmanifest",
   "/icons/favicon.svg",
   "/icons/icon-192.png",

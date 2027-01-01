@@ -14,13 +14,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { config } from "./lib/config.js";
-import { analyze } from "./lib/analyzer.js";
-import { extractLinks } from "./lib/links.js";
+import { analyze } from "./core/analyzer.js";
+import { extractLinks } from "./core/links.js";
 import { enrichLinks } from "./lib/enrich.js";
-import { SAMPLES, getSample } from "./lib/samples.js";
+import { SAMPLES, getSample } from "./core/samples.js";
 import { saveReport, getReport, listReports, deleteReport, newId } from "./lib/store.js";
-import { buildSummary, narrate } from "./lib/summary.js";
-import { buildIOCs, iocsToCsv } from "./lib/ioc.js";
+import { buildSummary, narrate } from "./core/summary.js";
+import { buildIOCs, iocsToCsv } from "./core/ioc.js";
 import {
   createLogger,
   requestContext,
@@ -47,6 +47,7 @@ app.use(express.json({ limit: config.limits.maxJsonBytes }));
 app.use(express.text({ type: ["text/plain", "message/rfc822"], limit: config.limits.maxJsonBytes }));
 
 const PUBLIC = path.join(__dirname, "public");
+const CORE = path.join(__dirname, "core");
 
 /** Absolute origin of this deployment, for links handed back to callers. */
 function originOf(req) {
@@ -265,6 +266,10 @@ app.use("/api", apiNotFound());
 // Shareable report pages (/r/:id) and both design directions (/ and /b/*) are
 // served by the single SPA shell; the client router resolves the screen. Report
 // ids are base64url (no dot), so they fall through to the SPA fallback.
+app.use("/core", express.static(CORE, {
+  maxAge: config.isProduction ? "1h" : 0,
+}));
+
 app.use(
   express.static(PUBLIC, {
     maxAge: config.isProduction ? "1h" : 0,

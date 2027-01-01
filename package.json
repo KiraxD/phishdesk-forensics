@@ -6,7 +6,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test test/",
+    "test": "node --test test/unit.test.mjs",
     "corpus": "node test/run-corpus.mjs",
     "check": "node --test test/ && node test/run-corpus.mjs --fail-under 0.90"
   },
