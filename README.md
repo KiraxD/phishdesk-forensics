@@ -277,6 +277,26 @@ npm run build:web      # dist/
 npm start              # or: npx vercel deploy --prod
 ```
 
+### Deployment status (2 January 2027)
+
+The repository is deploy-ready; hosting is blocked on the account, not on the code.
+
+- **Vercel**: the account has no GitHub connection yet. Connect it at
+  `vercel.com/account/settings/authentication`, then import this repository —
+  `vercel.json` supplies the build command, output directory and routes, and every
+  push to `main` deploys production.
+- **GitHub Pages**: Pages is enabled on the `gh-pages` branch (the client-only
+  build from `scripts/build-static.mjs`). The API reports the site `built` with a
+  `github-pages` deployment for the right commit, but every Pages URL on this
+  account returns GitHub's "Site not found" page — checked on two other
+  repositories on the same account as well. The account is showing a billing
+  problem, which also stops Actions, so the artefact never reaches the CDN.
+
+Neither needs a code change to unblock. The build and the client-only behaviour
+are verified locally: `npm run build:web`, then serving `dist/` and scanning in a
+browser made **zero** network requests, and the scan still worked with the server
+stopped.
+
 ### Any Node host
 
 ```bash
