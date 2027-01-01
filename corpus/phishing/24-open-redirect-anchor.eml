@@ -1,0 +1,21 @@
+Return-Path: <mailer@tracking-provider.example>
+Received: from tracking-provider.example (tracking-provider.example [192.0.2.200])
+	by mx.corp.example (Postfix) with ESMTPS id 8F02
+	for <victim@corp.example>; Fri, 1 Jan 2027 13:10:00 +0530
+Received: from mta.tracking-provider.example (mta.tracking-provider.example [192.0.2.200])
+	by tracking-provider.example with ESMTPS id 2201
+	for <victim@corp.example>; Fri, 1 Jan 2027 13:09:59 +0530
+Authentication-Results: mx.corp.example; spf=pass smtp.mailfrom=tracking-provider.example; dkim=pass header.d=tracking-provider.example; dmarc=pass header.from=tracking-provider.example
+From: "Account Review" <mailer@tracking-provider.example>
+To: victim@corp.example
+Subject: A payment on your account needs review
+Date: Fri, 1 Jan 2027 13:09:58 +0530
+Message-ID: <j44.2201@tracking-provider.example>
+MIME-Version: 1.0
+Content-Type: text/html; charset=UTF-8
+
+<html><body>
+<p>An unusual payment was flagged for review. Confirm it within 24 hours or the
+account will be limited.</p>
+<p><a href="https://click.tracking-provider.example/r?url=https://paypal.com.account-review.example/login">PayPal</a></p>
+</body></html>

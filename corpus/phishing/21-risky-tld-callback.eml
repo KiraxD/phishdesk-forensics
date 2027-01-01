@@ -1,0 +1,22 @@
+Return-Path: <rewards@airtel-reward.top>
+Received: from airtel-reward.top (airtel-reward.top [192.0.2.140])
+	by mx.corp.example (Postfix) with ESMTPS id 4D30
+	for <victim@corp.example>; Fri, 1 Jan 2027 10:15:44 +0530
+Received: from mail.airtel-reward.top (mail.airtel-reward.top [192.0.2.140])
+	by airtel-reward.top with ESMTPS id 9921
+	for <victim@corp.example>; Fri, 1 Jan 2027 10:15:43 +0530
+Authentication-Results: mx.corp.example; spf=none smtp.mailfrom=airtel-reward.top; dkim=none; dmarc=none header.from=airtel-reward.top
+From: "Airtel Rewards" <rewards@airtel-reward.top>
+To: victim@corp.example
+Subject: Your reward points expire tonight
+Date: Fri, 1 Jan 2027 10:15:42 +0530
+Message-ID: <g44.9921@airtel-reward.top>
+MIME-Version: 1.0
+Content-Type: text/html; charset=UTF-8
+
+<html><body>
+<p>Dear Customer,</p>
+<p>Your 12,480 reward points will expire at midnight. Call our rewards desk
+immediately on 1800 123 4567 to redeem them before they are lost.</p>
+<p>Keep your card number ready. <a href="https://airtel-reward.top/redeem">Redeem online</a></p>
+</body></html>

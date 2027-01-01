@@ -1,0 +1,23 @@
+Return-Path: <billing@coinbase-billing.example>
+Received: from coinbase-billing.example (coinbase-billing.example [198.51.100.90])
+	by mx.corp.example (Postfix) with ESMTPS id 9A02
+	for <victim@corp.example>; Fri, 1 Jan 2027 08:05:30 +0530
+Received: from relay1.coinbase-billing.example (relay1.coinbase-billing.example [198.51.100.90])
+	by coinbase-billing.example with ESMTPS id 7712
+	for <victim@corp.example>; Fri, 1 Jan 2027 08:05:29 +0530
+Authentication-Results: mx.corp.example; spf=none smtp.mailfrom=coinbase-billing.example; dkim=none; dmarc=none header.from=coinbase-billing.example
+From: "Coinbase Billing" <billing@coinbase-billing.example>
+To: victim@corp.example
+Subject: Final notice: settle your outstanding balance today
+Date: Fri, 1 Jan 2027 08:05:28 +0530
+Message-ID: <d71.7712@coinbase-billing.example>
+MIME-Version: 1.0
+Content-Type: text/html; charset=UTF-8
+
+<html><body>
+<p>Your account shows an unsettled balance. Final notice: the position will be
+liquidated if payment is not received within 12 hours.</p>
+<p>Send 0.0124 BTC to the address below and reply with the transaction hash.</p>
+<p>bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh</p>
+<p>Failure to pay will result in permanent closure of the account.</p>
+</body></html>

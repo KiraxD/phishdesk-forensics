@@ -8,7 +8,7 @@
 // network and CORS rules never apply, and so the answer can be cached per
 // message while the user moves between threads.
 
-import { analyze, narrate } from "./vendor/core.mjs";
+import { analyze, narrate, parseEmail, updateRecord, senderKey } from "./vendor/core.mjs";
 
 const cache = new Map();
 const CACHE_MAX = 40;
@@ -44,8 +44,11 @@ function compact(result, payload) {
   const scam = result.scam?.primary
     ? { name: result.scam.primary.name, hits: (result.scam.primary.hits || []).slice(0, 3) }
     : null;
+  const signals = (result.findings || []).filter((f) => f.weight > 0).length;
   return {
     ok: true,
+    signals,
+    history: result.history ? result.history.isFirst ? "first contact" : "seen before" : "",
     verdict: result.verdict,
     confidence: result.confidence,
     score: result.score,
@@ -59,13 +62,64 @@ function compact(result, payload) {
   };
 }
 
-function analyzePayload(payload) {
+// The sender's own history lives in extension storage, on this machine, and is
+// passed into the engine as evidence. It holds counts and a pressure average
+// only: no message bodies, no subjects.
+const SENDER_KEY = "phishdesk:senders";
+const SENDER_MAX = 200;
+
+async function senderStore() {
+  try {
+    const got = await chrome.storage.local.get(SENDER_KEY);
+    return got[SENDER_KEY] || {};
+  } catch {
+    return {};
+  }
+}
+
+async function analyzePayload(payload) {
   const key = keyFor(payload);
   if (cache.has(key)) return cache.get(key);
   try {
-    const result = analyze(toRaw(payload), {});
+    const raw = toRaw(payload);
+    let prior = null;
+    let parsed = null;
+    try {
+      parsed = parseEmail(raw);
+      const sk = senderKey(parsed.from?.address);
+      if (sk) prior = (await senderStore())[sk] || null;
+    } catch { /* unparseable still gets analysed */ }
+
+    const result = analyze(raw, {}, prior ? { history: prior } : {});
     result.summary = narrate(result);
     const out = compact(result, payload);
+
+    // Record the sender for the next message from them.
+    try {
+      const sk = senderKey(parsed?.from?.address);
+      if (sk) {
+        const store = await senderStore();
+        const linkDomains = [...new Set((result.links || []).map((l) => l.registrable).filter(Boolean))];
+        const moneyRequest = (result.findings || []).some((f) =>
+          ["content-walletAddress", "content-upiVpa", "content-upiCollect", "content-paymentAccountRequest", "content-bec"].includes(f.id)
+        );
+        store[sk] = updateRecord(store[sk] || prior, {
+          fromAddress: parsed?.from?.address,
+          fromDomain: parsed?.from?.domain,
+          linkDomains,
+          pressureCount: (result.pressureHits || []).length,
+          moneyRequest,
+          verdict: result.verdict,
+        });
+        const keys = Object.keys(store);
+        if (keys.length > SENDER_MAX) {
+          keys.sort((a, b) => (store[a].lastSeen || 0) - (store[b].lastSeen || 0));
+          for (const k of keys.slice(0, keys.length - SENDER_MAX)) delete store[k];
+        }
+        await chrome.storage.local.set({ [SENDER_KEY]: store });
+      }
+    } catch { /* history is a bonus, never a reason to fail a scan */ }
+
     if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value);
     cache.set(key, out);
     return out;
@@ -76,8 +130,12 @@ function analyzePayload(payload) {
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === "phishdesk:analyze") {
-    sendResponse(analyzePayload(msg.payload || {}));
-    return false; // answered synchronously; the engine runs in-process
+    // The engine runs in-process; storage makes the answer asynchronous, so the
+    // channel stays open until it is ready.
+    analyzePayload(msg.payload || {}).then(sendResponse, (e) =>
+      sendResponse({ ok: false, error: `The local check failed (${e?.message || "unknown error"})` })
+    );
+    return true;
   }
   if (msg?.type === "phishdesk:engine") {
     sendResponse({ local: true, version: chrome.runtime.getManifest().version });

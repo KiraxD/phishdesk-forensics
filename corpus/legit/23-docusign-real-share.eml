@@ -1,0 +1,22 @@
+Return-Path: <dse@docusign.com>
+Received: from mx.docusign.com (mx.docusign.com [198.51.100.99])
+	by mx.corp.example (Postfix) with ESMTPS id 9B41
+	for <victim@corp.example>; Fri, 1 Jan 2027 16:00:00 +0530
+Received: from out.docusign.com (out.docusign.com [198.51.100.99])
+	by mx.docusign.com with ESMTPS id 5540
+	for <victim@corp.example>; Fri, 1 Jan 2027 15:59:59 +0530
+Authentication-Results: mx.corp.example; spf=pass smtp.mailfrom=docusign.com; dkim=pass header.d=docusign.com; dmarc=pass header.from=docusign.com
+From: "DocuSign" <dse@docusign.com>
+To: victim@corp.example
+Subject: Please review: Engagement letter 2027
+Date: Fri, 1 Jan 2027 15:59:58 +0530
+Message-ID: <s77.5540@docusign.com>
+MIME-Version: 1.0
+Content-Type: text/html; charset=UTF-8
+
+<html><body>
+<p>Walnut Folks has sent you a document to review and sign.</p>
+<p><a href="https://app.docusign.com/documents/details/88213">DocuSign</a></p>
+<p><a href="https://app.docusign.com/documents/details/88213">Review Document</a></p>
+<p>This message was sent by DocuSign on behalf of Walnut Folks.</p>
+</body></html>

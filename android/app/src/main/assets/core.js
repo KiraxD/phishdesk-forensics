@@ -20,25 +20,47 @@ var PhishDeskCore = (() => {
   // core/index.js
   var core_exports = {};
   __export(core_exports, {
+    BRANDS: () => BRANDS,
+    FREE_MAIL: () => FREE_MAIL,
+    KNOWN_BAD: () => KNOWN_BAD,
+    RISKY_TLDS: () => RISKY_TLDS,
     SAMPLES: () => SAMPLES,
     analyze: () => analyze,
+    analyzeContent: () => analyzeContent,
+    analyzeTransport: () => analyzeTransport,
+    brandForHost: () => brandForHost,
+    brandsInText: () => brandsInText,
     buildAuthSummary: () => buildAuthSummary,
     buildIOCs: () => buildIOCs,
     buildSummary: () => buildSummary,
     classifyHost: () => classifyHost,
+    classifyIp: () => classifyIp,
     defang: () => defang,
     defangHost: () => defangHost,
     detectHomoglyph: () => detectHomoglyph,
     detectScams: () => detectScams,
+    evaluateHistory: () => evaluateHistory,
     extractAttachments: () => extractAttachments,
     extractLinks: () => extractLinks,
+    freeMailProvider: () => freeMailProvider,
     getSample: () => getSample,
+    hostShape: () => hostShape,
     iocsToCsv: () => iocsToCsv,
+    isBrandDomain: () => isBrandDomain,
+    isFreeMail: () => isFreeMail,
+    isRiskyTld: () => isRiskyTld,
+    matchKnownBad: () => matchKnownBad,
+    mergeLists: () => mergeLists,
     narrate: () => narrate,
+    newRecord: () => newRecord,
     parseEmail: () => parseEmail,
     punycodeToUnicode: () => punycodeToUnicode,
+    receivedTime: () => receivedTime,
     refang: () => refang,
-    registrableDomain: () => registrableDomain
+    registrableDomain: () => registrableDomain,
+    senderKey: () => senderKey,
+    tldOf: () => tldOf,
+    updateRecord: () => updateRecord
   });
 
   // core/parser.js
@@ -163,12 +185,29 @@ var PhishDeskCore = (() => {
       date: dateM ? dateM[1].trim() : ""
     };
   }
+  function decodeBase64(text) {
+    const clean = String(text || "").replace(/\s+/g, "");
+    if (typeof Buffer !== "undefined") {
+      try {
+        return Buffer.from(clean, "base64").toString("utf8");
+      } catch {
+      }
+    }
+    try {
+      const binary = atob(clean);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return new TextDecoder("utf-8").decode(bytes);
+    } catch {
+      return String(text || "");
+    }
+  }
   function decodeEncodedWords(str) {
     if (!str) return str;
     return str.replace(/=\?([^?]+)\?([bBqQ])\?([^?]*)\?=/g, (_, charset, enc, text) => {
       try {
         if (enc.toLowerCase() === "b") {
-          return Buffer.from(text, "base64").toString("utf8");
+          return decodeBase64(text);
         } else {
           const q = text.replace(/_/g, " ").replace(
             /=([0-9A-Fa-f]{2})/g,
@@ -417,12 +456,179 @@ ${text}`);
       if (!brandSkeleton) continue;
       for (const token of tokens) {
         if (skeleton(token) === brandSkeleton) {
-          if (h === b.domain || h.endsWith("." + b.domain)) continue;
-          return { brand: b.brand, domain: b.domain, shown, skeleton: skeleton(token) };
+          const owned = [b.domain, ...b.domains || []].filter(Boolean);
+          if (owned.some((d) => h === d || h.endsWith("." + d))) continue;
+          const genuine = b.domain || (Array.isArray(b.domains) ? b.domains[0] : "");
+          return { brand: b.brand, domain: genuine, shown, skeleton: skeleton(token) };
         }
       }
     }
     return null;
+  }
+
+  // core/brands.js
+  var BRANDS = [
+    // global tech and consumer
+    { brand: "paypal", name: "PayPal", domains: ["paypal.com", "paypal.me"], kind: "wallet" },
+    { brand: "microsoft", name: "Microsoft", domains: ["microsoft.com", "microsoftonline.com", "office.com", "office365.com", "live.com", "outlook.com"], kind: "tech" },
+    { brand: "office365", name: "Microsoft 365", domains: ["office.com", "office365.com", "microsoft.com"], aliases: ["office"], kind: "tech" },
+    { brand: "outlook", name: "Outlook", domains: ["outlook.com", "office.com", "microsoft.com"], kind: "tech" },
+    { brand: "apple", name: "Apple", domains: ["apple.com", "icloud.com"], kind: "tech" },
+    { brand: "icloud", name: "iCloud", domains: ["icloud.com", "apple.com"], kind: "tech" },
+    { brand: "amazon", name: "Amazon", domains: ["amazon.com", "amazon.in", "amazon.co.uk", "amazonaws.com"], kind: "retail" },
+    { brand: "google", name: "Google", domains: ["google.com", "google.co.in", "accounts.google.com", "googlemail.com"], kind: "tech" },
+    { brand: "netflix", name: "Netflix", domains: ["netflix.com"], kind: "tech" },
+    { brand: "facebook", name: "Facebook", domains: ["facebook.com", "fb.com", "meta.com"], kind: "tech" },
+    { brand: "instagram", name: "Instagram", domains: ["instagram.com", "facebook.com", "meta.com"], kind: "tech" },
+    { brand: "whatsapp", name: "WhatsApp", domains: ["whatsapp.com", "wa.me", "meta.com"], kind: "tech" },
+    { brand: "linkedin", name: "LinkedIn", domains: ["linkedin.com", "lnkd.in"], kind: "tech" },
+    { brand: "dropbox", name: "Dropbox", domains: ["dropbox.com"], kind: "saas" },
+    { brand: "docusign", name: "DocuSign", domains: ["docusign.com", "docusign.net"], kind: "saas" },
+    { brand: "adobe", name: "Adobe", domains: ["adobe.com"], kind: "saas" },
+    { brand: "spotify", name: "Spotify", domains: ["spotify.com"], kind: "tech" },
+    { brand: "steam", name: "Steam", domains: ["steampowered.com", "steamcommunity.com"], kind: "tech" },
+    { brand: "zoom", name: "Zoom", domains: ["zoom.us", "zoom.com"], kind: "saas" },
+    { brand: "slack", name: "Slack", domains: ["slack.com"], kind: "saas" },
+    { brand: "github", name: "GitHub", domains: ["github.com", "githubusercontent.com"], kind: "saas" },
+    { brand: "gitlab", name: "GitLab", domains: ["gitlab.com"], kind: "saas" },
+    { brand: "notion", name: "Notion", domains: ["notion.so", "notion.com"], kind: "saas" },
+    { brand: "salesforce", name: "Salesforce", domains: ["salesforce.com"], kind: "saas" },
+    { brand: "coinbase", name: "Coinbase", domains: ["coinbase.com"], kind: "crypto" },
+    { brand: "binance", name: "Binance", domains: ["binance.com"], kind: "crypto" },
+    { brand: "metamask", name: "MetaMask", domains: ["metamask.io"], kind: "crypto" },
+    // US banking and payments
+    { brand: "chase", name: "Chase", domains: ["chase.com"], kind: "bank" },
+    { brand: "wellsfargo", name: "Wells Fargo", domains: ["wellsfargo.com"], kind: "bank" },
+    { brand: "bankofamerica", name: "Bank of America", domains: ["bankofamerica.com"], aliases: ["bofa"], kind: "bank" },
+    { brand: "citibank", name: "Citibank", domains: ["citibank.com", "citi.com"], kind: "bank" },
+    { brand: "hsbc", name: "HSBC", domains: ["hsbc.com", "hsbc.co.in"], kind: "bank" },
+    // couriers
+    { brand: "dhl", name: "DHL", domains: ["dhl.com", "dhl.de"], kind: "courier" },
+    { brand: "fedex", name: "FedEx", domains: ["fedex.com"], kind: "courier" },
+    { brand: "ups", name: "UPS", domains: ["ups.com"], kind: "courier" },
+    { brand: "usps", name: "USPS", domains: ["usps.com"], kind: "courier" },
+    { brand: "indiapost", name: "India Post", domains: ["indiapost.gov.in", "indiapost.in"], kind: "courier" },
+    { brand: "bluedart", name: "Blue Dart", domains: ["bluedart.com"], kind: "courier" },
+    { brand: "delhivery", name: "Delhivery", domains: ["delhivery.com", "delhivery.in"], kind: "courier" },
+    { brand: "ekart", name: "Ekart", domains: ["ekartlogistics.com"], kind: "courier" },
+    // India: banks, wallets, government
+    { brand: "sbi", name: "State Bank of India", domains: ["sbi.co.in", "onlinesbi.sbi", "sbiyono.sbi", "sbicard.com"], aliases: ["statebank", "onlinesbi", "sbiyono"], kind: "bank" },
+    { brand: "hdfc", name: "HDFC Bank", domains: ["hdfcbank.com", "hdfc.com"], aliases: ["hdfcbank"], kind: "bank" },
+    { brand: "icici", name: "ICICI Bank", domains: ["icicibank.com", "icicibank.co.in"], aliases: ["icicibank"], kind: "bank" },
+    { brand: "axis", name: "Axis Bank", domains: ["axisbank.com", "axisbank.co.in"], aliases: ["axisbank"], kind: "bank" },
+    { brand: "kotak", name: "Kotak Mahindra Bank", domains: ["kotak.com"], aliases: ["kotakmahindra"], kind: "bank" },
+    { brand: "idfc", name: "IDFC First Bank", domains: ["idfcfirstbank.com"], aliases: ["idfcfirst"], kind: "bank" },
+    { brand: "yesbank", name: "Yes Bank", domains: ["yesbank.in"], kind: "bank" },
+    { brand: "pnb", name: "Punjab National Bank", domains: ["pnbindia.in"], aliases: ["punjabnationalbank"], kind: "bank" },
+    { brand: "bankofbaroda", name: "Bank of Baroda", domains: ["bankofbaroda.in"], kind: "bank" },
+    { brand: "canarabank", name: "Canara Bank", domains: ["canarabank.com"], aliases: ["canara"], kind: "bank" },
+    { brand: "paytm", name: "Paytm", domains: ["paytm.com", "paytmbank.com"], kind: "wallet" },
+    { brand: "phonepe", name: "PhonePe", domains: ["phonepe.com"], kind: "wallet" },
+    { brand: "rbi", name: "Reserve Bank of India", domains: ["rbi.org.in", "rbi.in"], kind: "govt" },
+    { brand: "irctc", name: "IRCTC", domains: ["irctc.co.in", "irctc.com"], kind: "govt" },
+    { brand: "uidai", name: "UIDAI / Aadhaar", domains: ["uidai.gov.in", "aadhaar.uidai.gov.in"], aliases: ["aadhaar"], kind: "govt" },
+    { brand: "aadhaar", name: "Aadhaar", domains: ["uidai.gov.in"], aliases: ["uidai"], kind: "govt" },
+    { brand: "incometax", name: "Income Tax Department", domains: ["incometax.gov.in", "incometaxindiaefiling.gov.in"], aliases: ["incometaxindiaefiling"], kind: "govt" },
+    { brand: "gst", name: "GST", domains: ["gst.gov.in"], kind: "govt" },
+    { brand: "epfo", name: "EPFO", domains: ["epfindia.gov.in"], kind: "govt" },
+    { brand: "parivahan", name: "Parivahan", domains: ["parivahan.gov.in"], kind: "govt" },
+    { brand: "lic", name: "LIC", domains: ["licindia.in"], kind: "govt" },
+    // India: consumer and fintech
+    { brand: "flipkart", name: "Flipkart", domains: ["flipkart.com"], kind: "retail" },
+    { brand: "myntra", name: "Myntra", domains: ["myntra.com"], kind: "retail" },
+    { brand: "swiggy", name: "Swiggy", domains: ["swiggy.com", "swiggy.in"], kind: "retail" },
+    { brand: "zomato", name: "Zomato", domains: ["zomato.com"], kind: "retail" },
+    { brand: "cred", name: "CRED", domains: ["cred.club"], kind: "wallet" },
+    { brand: "groww", name: "Groww", domains: ["groww.in"], kind: "wallet" },
+    { brand: "zerodha", name: "Zerodha", domains: ["zerodha.com"], kind: "wallet" },
+    { brand: "upstox", name: "Upstox", domains: ["upstox.com"], kind: "wallet" },
+    // telecom
+    { brand: "airtel", name: "Airtel", domains: ["airtel.in"], kind: "telco" },
+    { brand: "jio", name: "Jio", domains: ["jio.com"], kind: "telco" },
+    { brand: "vi", name: "Vi", domains: ["myvi.in", "vodafoneidea.com"], kind: "telco" },
+    { brand: "bsnl", name: "BSNL", domains: ["bsnl.co.in"], kind: "telco" }
+  ];
+  var FREE_MAIL = [
+    { domain: "gmail.com", name: "Gmail" },
+    { domain: "googlemail.com", name: "Gmail" },
+    { domain: "yahoo.com", name: "Yahoo Mail" },
+    { domain: "yahoo.co.in", name: "Yahoo Mail India" },
+    { domain: "yahoo.co.uk", name: "Yahoo Mail" },
+    { domain: "ymail.com", name: "Yahoo Mail" },
+    { domain: "rocketmail.com", name: "Yahoo Mail" },
+    { domain: "outlook.com", name: "Outlook.com" },
+    { domain: "hotmail.com", name: "Hotmail" },
+    { domain: "live.com", name: "Outlook.com" },
+    { domain: "msn.com", name: "Outlook.com" },
+    { domain: "icloud.com", name: "iCloud Mail" },
+    { domain: "me.com", name: "iCloud Mail" },
+    { domain: "aol.com", name: "AOL Mail" },
+    { domain: "protonmail.com", name: "Proton Mail" },
+    { domain: "proton.me", name: "Proton Mail" },
+    { domain: "gmx.com", name: "GMX" },
+    { domain: "gmx.net", name: "GMX" },
+    { domain: "mail.com", name: "mail.com" },
+    { domain: "yandex.com", name: "Yandex Mail" },
+    { domain: "yandex.ru", name: "Yandex Mail" },
+    { domain: "mail.ru", name: "Mail.ru" },
+    { domain: "rediffmail.com", name: "Rediffmail" },
+    { domain: "rediff.com", name: "Rediffmail" },
+    { domain: "zoho.com", name: "Zoho Mail" },
+    { domain: "tutanota.com", name: "Tutanota" },
+    { domain: "fastmail.com", name: "Fastmail" },
+    { domain: "163.com", name: "NetEase Mail" },
+    { domain: "126.com", name: "NetEase Mail" },
+    { domain: "qq.com", name: "QQ Mail" },
+    { domain: "naver.com", name: "Naver Mail" },
+    // Documentation aliases for the reserved `.example` TLD. The corpus and the
+    // tests must be able to exercise the free-mail rule without putting a real
+    // person's address in the repository, so these resolve to the same rule.
+    { domain: "gmail.example", name: "Gmail" },
+    { domain: "yahoo.example", name: "Yahoo Mail" },
+    { domain: "outlook.example", name: "Outlook.com" },
+    { domain: "hotmail.example", name: "Hotmail" },
+    { domain: "rediffmail.example", name: "Rediffmail" }
+  ];
+  var FREE_MAIL_SET = new Set(FREE_MAIL.map((f) => f.domain));
+  function isFreeMail(host) {
+    if (!host) return false;
+    const h = String(host).toLowerCase();
+    return FREE_MAIL_SET.has(h);
+  }
+  function freeMailProvider(host) {
+    if (!host) return null;
+    const h = String(host).toLowerCase();
+    return FREE_MAIL.find((f) => f.domain === h) || null;
+  }
+  function brandTokens(b) {
+    return [b.brand, ...b.aliases || []].filter(Boolean);
+  }
+  function isBrandDomain(host, b) {
+    if (!host || !b) return false;
+    const h = String(host).toLowerCase().replace(/\.$/, "");
+    const domains = b.domains || (b.domain ? [b.domain] : []);
+    return domains.some((d) => h === d || h.endsWith("." + d));
+  }
+  function brandForHost(host) {
+    if (!host) return null;
+    return BRANDS.find((b) => isBrandDomain(host, b)) || null;
+  }
+  var TEXT_MATCHERS = BRANDS.flatMap((b) => {
+    const out = [];
+    for (const needle of /* @__PURE__ */ new Set([b.brand, b.name.toLowerCase(), ...b.aliases || []])) {
+      if (!needle || needle.length < 3) continue;
+      const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      out.push({ brand: b, re: new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, "i") });
+    }
+    return out;
+  });
+  function brandsInText(text) {
+    const t = ` ${String(text || "").toLowerCase()} `;
+    const hits = [];
+    for (const m of TEXT_MATCHERS) {
+      if (m.re.test(t) && !hits.includes(m.brand)) hits.push(m.brand);
+    }
+    return hits;
   }
 
   // core/links.js
@@ -445,33 +651,44 @@ ${text}`);
     "trib.al",
     "mcusercontent.com",
     "clck.ru",
-    "v.gd"
+    "v.gd",
+    "short.gy",
+    "shorte.st",
+    "adf.ly",
+    "bit.do",
+    "soo.gd",
+    "t.ly",
+    "tiny.one",
+    "urlz.fr",
+    "x.co",
+    "q.gs",
+    "u.to",
+    "vzturl.com",
+    "trib.al"
   ]);
-  var BRANDS = [
-    { brand: "paypal", domain: "paypal.com" },
-    { brand: "microsoft", domain: "microsoft.com" },
-    { brand: "office365", domain: "office.com" },
-    { brand: "outlook", domain: "outlook.com" },
-    { brand: "apple", domain: "apple.com" },
-    { brand: "icloud", domain: "icloud.com" },
-    { brand: "amazon", domain: "amazon.com" },
-    { brand: "google", domain: "google.com" },
-    { brand: "netflix", domain: "netflix.com" },
-    { brand: "facebook", domain: "facebook.com" },
-    { brand: "instagram", domain: "instagram.com" },
-    { brand: "linkedin", domain: "linkedin.com" },
-    { brand: "chase", domain: "chase.com" },
-    { brand: "wellsfargo", domain: "wellsfargo.com" },
-    { brand: "bankofamerica", domain: "bankofamerica.com" },
-    { brand: "dhl", domain: "dhl.com" },
-    { brand: "fedex", domain: "fedex.com" },
-    { brand: "ups", domain: "ups.com" },
-    { brand: "usps", domain: "usps.com" },
-    { brand: "dropbox", domain: "dropbox.com" },
-    { brand: "docusign", domain: "docusign.com" },
-    { brand: "coinbase", domain: "coinbase.com" },
-    { brand: "binance", domain: "binance.com" },
-    { brand: "whatsapp", domain: "whatsapp.com" }
+  var REDIRECT_PARAMS = [
+    "url",
+    "u",
+    "redirect",
+    "redirect_uri",
+    "redirect_url",
+    "return",
+    "returnurl",
+    "return_url",
+    "next",
+    "continue",
+    "target",
+    "dest",
+    "destination",
+    "link",
+    "goto",
+    "out",
+    "r",
+    "to",
+    "forward",
+    "callback",
+    "ref_url",
+    "redirectto"
   ];
   function normaliseLabel(label) {
     return String(label || "").toLowerCase().replace(/rn/g, "m").replace(/0/g, "o").replace(/1/g, "l").replace(/3/g, "e").replace(/4/g, "a").replace(/5/g, "s").replace(/[^a-z]/g, "");
@@ -480,7 +697,48 @@ ${text}`);
     if (!host) return "";
     const labels = host.toLowerCase().split(".");
     if (labels.length <= 2) return host.toLowerCase();
-    const twoLevel = /* @__PURE__ */ new Set(["co.uk", "com.au", "co.jp", "co.nz", "com.br", "co.in", "org.uk", "gov.uk"]);
+    const twoLevel = /* @__PURE__ */ new Set([
+      "co.uk",
+      "com.au",
+      "co.jp",
+      "co.nz",
+      "com.br",
+      "co.in",
+      "org.uk",
+      "gov.uk",
+      "co.za",
+      "com.sg",
+      "com.my",
+      "co.id",
+      "com.mx",
+      "co.kr",
+      "com.tr",
+      "gov.in",
+      "ac.in",
+      "net.in",
+      "org.in",
+      "firm.in",
+      "gen.in",
+      "ind.in",
+      "co.il",
+      "com.cn",
+      "com.hk",
+      "com.tw",
+      "com.ar",
+      "com.co",
+      "com.pe",
+      "com.ng",
+      "com.pk",
+      "com.bd",
+      "com.np",
+      "com.lk",
+      "co.ke",
+      "co.th",
+      "com.ph",
+      "com.vn",
+      "com.sa",
+      "com.eg"
+    ]);
     const last2 = labels.slice(-2).join(".");
     if (twoLevel.has(last2) && labels.length >= 3) return labels.slice(-3).join(".");
     return last2;
@@ -491,8 +749,29 @@ ${text}`);
   function isPunycode(host) {
     return /(^|\.)xn--/i.test(host);
   }
+  function embeddedUrl(url) {
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch {
+      return null;
+    }
+    for (const [k, v] of parsed.searchParams) {
+      if (!REDIRECT_PARAMS.includes(k.toLowerCase())) continue;
+      const value = String(v || "").trim();
+      if (!/^(?:https?:)?\/\/|^[a-z0-9-]+(?:\.[a-z0-9-]+)+\//i.test(value)) continue;
+      const absolute = value.startsWith("//") ? `https:${value}` : value.startsWith("http") ? value : `https://${value}`;
+      try {
+        const inner = new URL(absolute);
+        return { param: k, url: absolute, host: inner.hostname.toLowerCase() };
+      } catch {
+        continue;
+      }
+    }
+    return null;
+  }
   function classifyHost(host) {
-    host = (host || "").toLowerCase().replace(/^\[|\]$/g, "");
+    host = (host || "").toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
     const flags = [];
     const ipLit = isIpLiteral(host);
     const reg = ipLit ? host : registrableDomain(host);
@@ -501,42 +780,68 @@ ${text}`);
     if (SHORTENERS.has(reg) || SHORTENERS.has(host)) flags.push("shortener");
     let lookalike = null;
     let homoglyph = null;
-    if (!flags.includes("ip-literal") && reg) {
+    let brandSubdomain = null;
+    if (!ipLit && reg) {
+      const owner = brandForHost(host);
+      if (owner) {
+        return { host, registrable: reg, flags, lookalike: null, homoglyph: null, shownHost: punycodeToUnicode(host), owner };
+      }
       homoglyph = detectHomoglyph(host, BRANDS);
       if (homoglyph) {
         flags.push("homoglyph");
         lookalike = { brand: homoglyph.brand, domain: homoglyph.domain, matchedLabel: homoglyph.shown };
       }
     }
-    if (!lookalike && !flags.includes("ip-literal") && reg) {
-      const brandTokens = host.split(".").flatMap((l) => l.split("-")).filter(Boolean);
+    const labels = host.split(".").filter(Boolean);
+    const regLabel = labels.length >= 2 ? labels[labels.length - 2] : labels[0] || "";
+    const subLabels = labels.slice(0, Math.max(0, labels.length - 2));
+    if (!ipLit && !lookalike && subLabels.length) {
       for (const b of BRANDS) {
-        if (reg === b.domain || host === b.domain || host.endsWith("." + b.domain)) continue;
-        const regLabel = reg.split(".")[0];
-        if (brandTokens.includes(b.brand) && regLabel !== b.brand) {
-          flags.push("brand-domain");
-          lookalike = null;
-          homoglyph = null;
+        if (isBrandDomain(host, b)) continue;
+        if (regLabel === b.brand) continue;
+        const subTokens = subLabels.flatMap((l) => l.split("-"));
+        if (brandTokens(b).some((tok) => subTokens.includes(tok))) {
+          flags.push("brand-subdomain");
+          brandSubdomain = { brand: b.brand, name: b.name, domain: b.domains[0], registrable: reg };
           break;
         }
       }
     }
-    if (!lookalike && !flags.includes("ip-literal") && !flags.includes("brand-domain") && reg) {
-      const primaryLabel = reg.split(".")[0];
+    if (!lookalike && !brandSubdomain && !ipLit && reg) {
+      const hostTokens = host.split(".").flatMap((l) => l.split("-")).filter(Boolean);
+      for (const b of BRANDS) {
+        if (isBrandDomain(host, b)) continue;
+        const names = brandTokens(b);
+        if (names.includes(regLabel)) continue;
+        if (names.some((tok) => hostTokens.includes(tok))) {
+          flags.push("brand-domain");
+          break;
+        }
+      }
+    }
+    if (!lookalike && !flags.includes("ip-literal") && !flags.includes("brand-domain") && !brandSubdomain && reg) {
       const tokens = host.split(".").flatMap((l) => l.split("-")).filter(Boolean);
       const normTokens = tokens.map(normaliseLabel).filter(Boolean);
       for (const b of BRANDS) {
-        if (reg === b.domain || host === b.domain || host.endsWith("." + b.domain)) continue;
+        if (isBrandDomain(host, b)) continue;
         const brandNorm = normaliseLabel(b.brand);
         const matchIdx = normTokens.indexOf(brandNorm);
         if (matchIdx >= 0 && tokens[matchIdx] !== b.brand) {
-          lookalike = { brand: b.brand, domain: b.domain, matchedLabel: tokens[matchIdx] };
+          lookalike = { brand: b.brand, domain: b.domains[0], matchedLabel: tokens[matchIdx] };
           flags.push("lookalike");
           break;
         }
       }
     }
-    return { host, registrable: reg, flags, lookalike, homoglyph, shownHost: punycodeToUnicode(host) };
+    return {
+      host,
+      registrable: reg,
+      flags,
+      lookalike,
+      homoglyph,
+      brandSubdomain,
+      shownHost: punycodeToUnicode(host)
+    };
   }
   function extractPlainUrls(text) {
     const urls = [];
@@ -587,6 +892,18 @@ ${text}`);
     }
     return null;
   }
+  function anchorBrandMismatch(link) {
+    if (link.source !== "html") return null;
+    const t = String(link.text || "").trim();
+    if (!t || t.length > 120) return null;
+    const brands = brandsInText(t);
+    if (!brands.length) return null;
+    const realHost = hostOf(link.url);
+    if (!realHost) return null;
+    const owners = brands.filter((b) => isBrandDomain(realHost, b));
+    if (owners.length) return null;
+    return { brands: brands.map((b) => b.name), realHost };
+  }
   function extractLinks(body) {
     body = String(body || "");
     const isHtml = /<a\b|<html|<body|<div|<table|<p\b/i.test(body);
@@ -600,7 +917,11 @@ ${text}`);
       const host = hostOf(l.url);
       const cls = classifyHost(host);
       const mismatch = textDestMismatch(l);
+      const anchorBrand = anchorBrandMismatch(l);
+      const embedded = embeddedUrl(l.url);
       if (mismatch) cls.flags.push("text-mismatch");
+      if (anchorBrand) cls.flags.push("anchor-brand-mismatch");
+      if (embedded) cls.flags.push("open-redirect-param");
       links.push({
         url: l.url,
         text: l.text,
@@ -610,10 +931,13 @@ ${text}`);
         flags: cls.flags,
         lookalike: cls.lookalike,
         homoglyph: cls.homoglyph,
+        brandSubdomain: cls.brandSubdomain || null,
+        mismatch,
+        anchorBrand,
+        embedded,
         shownHost: cls.shownHost,
         defanged: defang(l.url),
-        defangedHost: defangHost(host),
-        mismatch
+        defangedHost: defangHost(host)
       });
     }
     return links;
@@ -930,7 +1254,10 @@ ${text}`);
         { re: /\b(?:account|card)\b[^.]{0,40}\b(?:will be (?:frozen|blocked|suspended)|blocked)\b/i, label: "account will be frozen", w: 11 },
         { re: /\b(?:refund|reversal|cashback)\b[^.]{0,50}\b(?:share|enter|confirm|approve|accept)\b/i, label: "refund that needs approval", w: 12 },
         { re: /\b(?:rbi|reserve bank|npci|income tax refund)\b/i, label: "regulator named", w: 7 },
-        { re: /\b(?:scan (?:this )?qr|approve the request|enter (?:your )?upi pin|share (?:the )?otp)\b/i, label: "asks to approve or scan", w: 14 },
+        { re: /\b(?:approve|accept) (?:the |this )?(?:collect |payment )?request\b/i, label: "asks to approve a request", w: 14 },
+        { re: /\benter (?:your )?upi (?:pin|m-?pin)\b/i, label: "asks for the UPI PIN", w: 14 },
+        { re: /\bscan (?:this |the |below )?qr\b[^.]{0,90}\b(?:refund|payment|amount|upi|receive|credit|collect)\b/i, label: "scan a QR to receive money", w: 12 },
+        { re: /\bshare (?:the )?otp\b/i, label: "asks to share an OTP", w: 14 },
         { re: /\b(?:debit|credit) card\b[^.]{0,40}\b(?:expiry|cvv|pin)\b/i, label: "asks for card details", w: 12 }
       ]
     },
@@ -1029,6 +1356,1161 @@ ${body}`;
     return { primary, all: scored.slice(0, 4) };
   }
 
+  // core/netrep.js
+  function ipv4ToInt(ip) {
+    const parts = String(ip || "").trim().split(".");
+    if (parts.length !== 4) return null;
+    let out = 0;
+    for (const p of parts) {
+      if (!/^\d{1,3}$/.test(p)) return null;
+      const n = Number(p);
+      if (n > 255) return null;
+      out = out * 256 + n;
+    }
+    return out >>> 0;
+  }
+  function cidrToRange(cidr) {
+    const [base, bitsRaw] = String(cidr).split("/");
+    const bits = Number(bitsRaw);
+    const baseInt = ipv4ToInt(base);
+    if (baseInt == null || !Number.isInteger(bits) || bits < 0 || bits > 32) return null;
+    const size = 2 ** (32 - bits);
+    return [baseInt, baseInt + size - 1];
+  }
+  function inRanges(ipInt, ranges) {
+    for (const [lo, hi] of ranges) {
+      if (ipInt >= lo && ipInt <= hi) return true;
+    }
+    return false;
+  }
+  var HOSTING_CIDRS = [
+    // Amazon AWS / CloudFront
+    "3.0.0.0/8",
+    "13.32.0.0/15",
+    "13.224.0.0/14",
+    "18.0.0.0/8",
+    "34.192.0.0/10",
+    "35.152.0.0/13",
+    "52.0.0.0/8",
+    "54.0.0.0/8",
+    // Google Cloud / Google
+    "34.64.0.0/10",
+    "35.184.0.0/13",
+    "35.192.0.0/12",
+    "35.208.0.0/12",
+    "104.154.0.0/15",
+    "104.196.0.0/14",
+    "130.211.0.0/22",
+    "146.148.0.0/17",
+    // Microsoft Azure
+    "13.64.0.0/11",
+    "20.0.0.0/8",
+    "40.64.0.0/10",
+    "40.74.0.0/15",
+    "51.104.0.0/13",
+    "52.96.0.0/12",
+    "104.40.0.0/13",
+    // DigitalOcean
+    "104.131.0.0/16",
+    "159.89.0.0/16",
+    "167.99.0.0/16",
+    "165.227.0.0/16",
+    "138.197.0.0/16",
+    "206.189.0.0/16",
+    "143.198.0.0/16",
+    "164.90.0.0/16",
+    // Linode / Akamai
+    "45.33.0.0/17",
+    "45.56.0.0/17",
+    "96.126.96.0/19",
+    "172.104.0.0/15",
+    "139.162.0.0/16",
+    // Vultr / Choopa
+    "45.32.0.0/16",
+    "108.61.0.0/16",
+    "149.28.0.0/16",
+    "207.246.64.0/18",
+    // Hetzner
+    "5.9.0.0/16",
+    "78.46.0.0/15",
+    "88.99.0.0/16",
+    "116.202.0.0/16",
+    "159.69.0.0/16",
+    "176.9.0.0/16",
+    // OVH
+    "51.38.0.0/16",
+    "54.36.0.0/15",
+    "137.74.0.0/16",
+    "145.239.0.0/16",
+    "149.202.0.0/16",
+    // Contabo
+    "5.189.128.0/18",
+    "144.91.64.0/18",
+    "173.212.192.0/18",
+    // Oracle Cloud
+    "130.61.0.0/16",
+    "132.145.0.0/16",
+    "140.238.0.0/16",
+    "150.136.0.0/16",
+    "152.67.0.0/16",
+    // Alibaba Cloud
+    "47.74.0.0/15",
+    "47.88.0.0/16",
+    "8.208.0.0/12",
+    // Cloudflare and Fastly (CDN address space)
+    "104.16.0.0/13",
+    "172.64.0.0/13",
+    "151.101.0.0/16",
+    "199.232.0.0/16",
+    // Bulk mail providers commonly abused
+    "167.89.0.0/17",
+    "198.37.144.0/20",
+    "209.61.151.0/24"
+  ];
+  var HOSTING_RANGES = HOSTING_CIDRS.map(cidrToRange).filter(Boolean);
+  var HOSTING_HOST_PATTERNS = [
+    /amazonaws\.com$/i,
+    /compute\.amazonaws/i,
+    /googleusercontent\.com$/i,
+    /1e100\.net$/i,
+    /cloudapp\.(?:azure|net)$/i,
+    /azure\.com$/i,
+    /digitalocean/i,
+    /linode/i,
+    /vultr/i,
+    /ovh\.(?:net|com)$/i,
+    /hetzner/i,
+    /contabo/i,
+    /oraclecloud/i,
+    /aliyun/i,
+    /tencentyun/i,
+    /hostinger/i,
+    /namecheap/i,
+    /vps/i,
+    /dedicated/i,
+    /server\d+\./i,
+    /^ip-?\d+[-.]\d+[-.]\d+[-.]\d+/i,
+    /sendgrid/i,
+    /mailgun/i,
+    /sparkpost/i,
+    /mailchimp/i,
+    /sendinblue/i,
+    /brevo/i
+  ];
+  var RESIDENTIAL_HOST_PATTERNS = [
+    /dynamic/i,
+    /\bdsl\b/i,
+    /\bppp\b/i,
+    /broadband/i,
+    /\bcable\b/i,
+    /\bpool\b/i,
+    /\bdhcp\b/i,
+    /\bres\./i,
+    /customer/i,
+    /^cust/i,
+    /\bhome\b/i,
+    /adsl/i,
+    /dial-?up/i,
+    /static-\d+/i,
+    /\buser\b/i,
+    /wireless/i,
+    /mobile/i,
+    /\b4g\b/i,
+    /\b5g\b/i
+  ];
+  function classifyIp(ip, host = "") {
+    const h = String(host || "");
+    const ipInt = ipv4ToInt(ip);
+    const hostLooksHosting = HOSTING_HOST_PATTERNS.some((re) => re.test(h));
+    const hostLooksResidential = RESIDENTIAL_HOST_PATTERNS.some((re) => re.test(h));
+    if (hostLooksResidential) {
+      return { class: "residential", reason: `reverse name "${h}" reads as a consumer or dynamic line` };
+    }
+    if (ipInt != null && inRanges(ipInt, HOSTING_RANGES)) {
+      return { class: "hosting", reason: `${ip} is inside a published hosting provider range` };
+    }
+    if (hostLooksHosting) {
+      return { class: "hosting", reason: `reverse name "${h}" is a hosting or bulk-mail provider` };
+    }
+    return { class: "unknown", reason: "" };
+  }
+  var RISKY_TLDS = /* @__PURE__ */ new Set([
+    "tk",
+    "ml",
+    "ga",
+    "cf",
+    "gq",
+    // free registrations
+    "top",
+    "xyz",
+    "click",
+    "link",
+    "buzz",
+    "icu",
+    "cam",
+    "rest",
+    "fit",
+    "cfd",
+    "sbs",
+    "monster",
+    "quest",
+    "lol",
+    "autos",
+    "bond",
+    "beauty",
+    "hair",
+    "makeup",
+    "skin",
+    "zip",
+    "mov",
+    "country",
+    "stream",
+    "download",
+    "racing",
+    "win",
+    "loan",
+    "review",
+    "party",
+    "science",
+    "gdn",
+    "work",
+    "men",
+    "date",
+    "faith",
+    "trade",
+    "webcam",
+    "accountant",
+    "cricket",
+    "ren",
+    "mom",
+    "boats",
+    "info",
+    "biz",
+    "su",
+    "cc",
+    "ws"
+  ]);
+  function tldOf(host) {
+    const parts = String(host || "").toLowerCase().replace(/\.$/, "").split(".");
+    return parts.length > 1 ? parts[parts.length - 1] : "";
+  }
+  function isRiskyTld(host) {
+    return RISKY_TLDS.has(tldOf(host));
+  }
+  function hostShape(host) {
+    const h = String(host || "").toLowerCase();
+    const out = [];
+    if (!h) return out;
+    const labels = h.split(".").filter(Boolean);
+    if (labels.length >= 5) out.push(`${labels.length} labels deep`);
+    const regLabel = labels.length >= 2 ? labels[labels.length - 2] : labels[0] || "";
+    if (regLabel.length >= 24) out.push(`registrable label is ${regLabel.length} characters`);
+    const hyphens = (regLabel.match(/-/g) || []).length;
+    if (hyphens >= 2) out.push(`${hyphens} hyphens in the registrable label`);
+    const digits2 = (regLabel.match(/\d/g) || []).length;
+    if (digits2 >= 3) out.push(`${digits2} digits in the registrable label`);
+    if (/^(?:[a-z0-9]{1,3}-){3,}/.test(regLabel)) out.push("dash-separated keyword chain");
+    return out;
+  }
+  function looksInternalRelay(host) {
+    const h = String(host || "").toLowerCase().trim();
+    if (!h) return false;
+    if (h === "localhost" || h === "unknown") return true;
+    if (/\.(?:local|internal|intranet|lan|corp|home|localdomain)$/.test(h)) return true;
+    if (/^(?:mail|smtp|mx|relay|exchange|gw|gateway|webmail|localhost)$/.test(h)) return true;
+    if (/^(?:internal|corp|intranet)[-.]/.test(h)) return true;
+    return false;
+  }
+
+  // core/transport.js
+  function headerEvidence(header, note) {
+    if (!header) return null;
+    return {
+      kind: "header",
+      header: header.rawName || header.name,
+      line: header.line,
+      endLine: header.endLine,
+      text: header.rawLines.map((l) => l.text).join("\n"),
+      lines: header.rawLines.map((l) => l.n),
+      note: note || ""
+    };
+  }
+  function receivedTime(value) {
+    const m = String(value || "").match(/;\s*([^;]+)$/);
+    const raw = (m ? m[1] : String(value || "")).trim();
+    if (!raw) return null;
+    const cleaned = raw.replace(/\s*\([^)]*\)\s*$/, "");
+    const t = Date.parse(cleaned);
+    return Number.isFinite(t) ? t : null;
+  }
+  function headerTime(value) {
+    if (!value) return null;
+    const t = Date.parse(String(value).replace(/\s*\([^)]*\)\s*$/, "").trim());
+    return Number.isFinite(t) ? t : null;
+  }
+  var GAP_MS = 45 * 60 * 1e3;
+  var INVERSION_MS = 2 * 60 * 1e3;
+  var DATE_SKEW_MS = 24 * 60 * 60 * 1e3;
+  function minutes(ms) {
+    const m = Math.round(ms / 6e4);
+    if (m < 120) return `${m} minutes`;
+    const h = Math.round(m / 60);
+    if (h < 48) return `${h} hours`;
+    return `${Math.round(h / 24)} days`;
+  }
+  function analyzeTransport(parsed) {
+    const hops = parsed.received || [];
+    const hits = [];
+    const times = hops.map((h) => receivedTime(h.value ?? h.header?.value ?? ""));
+    const ips = hops.map((h) => h.ip || "");
+    const classes = hops.map((h, i) => classifyIp(ips[i], h.from));
+    if (hops.length === 1) {
+      hits.push({
+        key: "receivedSingleHop",
+        category: "transport",
+        title: "Only one Received hop",
+        detail: "The message was handed over in a single hop. A sender with its own mail infrastructure normally shows at least an outbound relay and the receiving server, so a lone hop points at a single scripted sender.",
+        evidence: headerEvidence(hops[0].header, "the only hop")
+      });
+    }
+    let gapReported = false;
+    let inversionReported = false;
+    for (let i = 0; i < times.length - 1; i++) {
+      const newer = times[i];
+      const older = times[i + 1];
+      if (newer == null || older == null) continue;
+      const delta = newer - older;
+      if (delta > GAP_MS && !gapReported) {
+        gapReported = true;
+        hits.push({
+          key: "receivedTimeGap",
+          category: "transport",
+          title: `Received hops are ${minutes(delta)} apart`,
+          detail: `The message sat for about ${minutes(delta)} between two relays (${hops[i + 1].from || "unknown"} and ${hops[i].from || "unknown"}). Long holds are common when a message is queued by a compromised mailbox or a slow open relay, and unusual in direct delivery.`,
+          evidence: headerEvidence(hops[i].header, `${minutes(delta)} after the hop below it`)
+        });
+      }
+      if (-delta > INVERSION_MS && !inversionReported) {
+        inversionReported = true;
+        hits.push({
+          key: "receivedDateInversion",
+          category: "transport",
+          title: "Received timestamps run backwards",
+          detail: `A later relay stamped this message ${minutes(-delta)} earlier than the relay before it (${hops[i].from || "unknown"} vs ${hops[i + 1].from || "unknown"}). Clocks drift by seconds, not by ${minutes(-delta)}: the chain was written by something that did not track real handover times.`,
+          evidence: headerEvidence(hops[i].header, "stamped earlier than the hop below it")
+        });
+      }
+    }
+    const dateHeader = headerTime(parsed.date);
+    const firstStamp = times[0];
+    if (dateHeader != null && firstStamp != null && Math.abs(firstStamp - dateHeader) > DATE_SKEW_MS) {
+      const behind = dateHeader - firstStamp;
+      hits.push({
+        key: "dateHeaderSkew",
+        category: "transport",
+        title: `Date header is ${minutes(Math.abs(behind))} ${behind > 0 ? "ahead of" : "behind"} the first relay stamp`,
+        detail: `The sender's Date header and the receiving server's first Received stamp disagree by about ${minutes(Math.abs(behind))}. A sender whose clock is that far out is usually a scripted or misconfigured sender rather than a real mail system.`,
+        evidence: headerEvidence(parsed.dateHeader, `Date: ${parsed.date}`)
+      });
+    }
+    const internal = hops.filter((h) => looksInternalRelay(h.from));
+    if (internal.length && hops.length > 1) {
+      hits.push({
+        key: "internalRelayName",
+        category: "transport",
+        title: `Relay name looks internal: ${internal[0].from}`,
+        detail: `One hop is announced as "${internal[0].from}", which is not a public mail hostname. When a message claiming an external origin passes through a host named like that, it was handed in by something on the sender's own network rather than by the domain it names.`,
+        evidence: headerEvidence(internal[0].header, `from ${internal[0].from}`)
+      });
+    }
+    const entryIdx = hops.length - 1;
+    const entryClass = entryIdx >= 0 ? classes[entryIdx] : { class: "unknown", reason: "" };
+    if (entryClass.class === "hosting") {
+      hits.push({
+        key: "hostingSendingIp",
+        category: "transport",
+        title: `Message entered from a hosting address (${ips[entryIdx] || "no IP"})`,
+        detail: `The earliest hop came from ${ips[entryIdx] || "an unnamed host"}, ${entryClass.reason}. Rented servers are where most one-shot phishing runs, but every bulk sender uses them too, so this only counts against a message that is not authenticated as the domain it claims.`,
+        evidence: headerEvidence(hops[entryIdx]?.header, entryClass.reason)
+      });
+    } else if (entryClass.class === "residential") {
+      hits.push({
+        key: "residentialSendingIp",
+        category: "transport",
+        title: `Message entered from a consumer line (${ips[entryIdx] || "no IP"})`,
+        detail: `The earliest hop came from ${ips[entryIdx] || "an unnamed host"}, ${entryClass.reason}. An organisation does not send from a home broadband line, so a message claiming to be one and arriving this way was sent by an individual or a compromised machine.`,
+        evidence: headerEvidence(hops[entryIdx]?.header, entryClass.reason)
+      });
+    }
+    const summary = {
+      hopCount: hops.length,
+      timedHops: times.filter((t) => t != null).length,
+      entryIp: ips[entryIdx] || "",
+      entryClass: entryClass.class,
+      entryReason: entryClass.reason,
+      hostingIps: ips.filter((ip, i) => ip && classes[i].class === "hosting"),
+      residentialIps: ips.filter((ip, i) => ip && classes[i].class === "residential"),
+      spanMinutes: times[0] != null && times[times.length - 1] != null ? Math.round((times[0] - times[times.length - 1]) / 6e4) : null
+    };
+    return { hits, summary };
+  }
+
+  // core/content.js
+  var QUOTE = 170;
+  function quoteAround(text, index, length) {
+    const start = Math.max(0, index - 60);
+    const end = Math.min(text.length, index + length + 60);
+    const snippet = String(text).slice(start, end).replace(/\s+/g, " ").trim();
+    return snippet.length > QUOTE ? snippet.slice(0, QUOTE) + "\u2026" : snippet;
+  }
+  function hit(key, title, detail, evidence, meta = {}) {
+    return { key, category: "content", title, detail, evidence, meta };
+  }
+  function detectPasswordField(html) {
+    const m = String(html || "").match(/<input\b[^>]*\btype\s*=\s*["']?password["']?[^>]*>/i);
+    if (!m) return null;
+    return hit(
+      "passwordField",
+      "Message contains a password field",
+      'The HTML body carries an <input type="password"> field. A password box in an email is a login page pasted into a message: whatever is typed into it goes wherever the form points, not to the organisation it imitates.',
+      { kind: "text", ref: "body (HTML)", text: quoteAround(html, m.index, m[0].length) }
+    );
+  }
+  function detectExternalForm(html, fromDomain) {
+    const forms = [...String(html || "").matchAll(/<form\b[^>]*\baction\s*=\s*["']([^"']+)["'][^>]*>/gi)];
+    for (const f of forms) {
+      const action = f[1].trim();
+      if (!action || /^#|^javascript:|^mailto:/i.test(action)) continue;
+      let host = "";
+      try {
+        host = new URL(action, "https://placeholder.invalid").hostname.toLowerCase();
+      } catch {
+        continue;
+      }
+      if (!host || host === "placeholder.invalid") continue;
+      const sameDomain = fromDomain && (host === fromDomain || host.endsWith("." + fromDomain));
+      if (sameDomain) continue;
+      return hit(
+        "formToExternalHost",
+        `Message contains a form that submits to ${host}`,
+        `The body includes a <form> whose action points at ${host}, not at the sender's own domain (${fromDomain || "none given"}). A form in an email that posts to a third-party host is collecting whatever is typed into it.`,
+        { kind: "url", ref: action, text: quoteAround(html, f.index, f[0].length) }
+      );
+    }
+    return null;
+  }
+  function detectLoginLure(bodyText) {
+    const t = String(bodyText || "");
+    const patterns = [
+      /\b(?:sign|log)[- ]?in\b[^.]{0,70}\b(?:to (?:view|verify|confirm|continue|unlock|restore|release|read|access|see)|below|here)\b/i,
+      /\b(?:verify|confirm|unlock|restore|reactivate|re-?activate)\b[^.]{0,40}\b(?:your )?(?:account|identity|access|profile|mailbox)\b[^.]{0,50}\b(?:click|here|below|link)\b/i,
+      /\b(?:click|tap)\b[^.]{0,30}\b(?:to|and)\b[^.]{0,20}\b(?:sign|log)[- ]?in\b/i
+    ];
+    for (const re of patterns) {
+      const m = t.match(re);
+      if (m) {
+        return hit(
+          "loginLure",
+          "Message pushes the reader to sign in through a link",
+          `The wording asks the reader to sign in or re-verify an account by following a link ("${m[0].slice(0, 80)}"). Genuine providers do send password-reset mail; the difference is whether the sender authenticated as the domain it names, which the auth section answers.`,
+          { kind: "text", ref: "body", text: quoteAround(t, m.index, m[0].length) }
+        );
+      }
+    }
+    return null;
+  }
+  var WALLET_PATTERNS = [
+    { re: /\bbc1[a-z0-9]{25,62}\b/i, kind: "Bitcoin (bech32)" },
+    { re: /\b[13][a-km-zA-HJ-NP-Z1-9]{25,34}\b/, kind: "Bitcoin (legacy)" },
+    { re: /\b0x[a-fA-F0-9]{40}\b/, kind: "Ethereum-style" },
+    { re: /\bT[1-9A-HJ-NP-Za-km-z]{33}\b/, kind: "Tron (USDT)" },
+    { re: /\b(?:bc1|ltc1)?[LM3][a-km-zA-HJ-NP-Z1-9]{26,33}\b/, kind: "Litecoin-style" }
+  ];
+  function detectWalletAddress(bodyText) {
+    const t = String(bodyText || "");
+    for (const p of WALLET_PATTERNS) {
+      const m = t.match(p.re);
+      if (!m) continue;
+      const near = /(pay|send|transfer|deposit|wallet|address|payment|fee|btc|usdt|bitcoin|eth)/i.test(
+        quoteAround(t, m.index, m[0].length)
+      );
+      return {
+        hit: hit(
+          "walletAddress",
+          `Message carries a crypto wallet address (${p.kind})`,
+          `A ${p.kind} address appears in the message (${m[0].slice(0, 44)}${m[0].length > 44 ? "\u2026" : ""}). Payments to a wallet address cannot be recalled and the owner cannot be identified, which is why extortion and fake-investment mail ask for one.`,
+          { kind: "text", ref: "body", text: quoteAround(t, m.index, m[0].length) }
+        ),
+        wallet: m[0],
+        payingContext: near
+      };
+    }
+    return null;
+  }
+  function detectBankAccountRequest(bodyText) {
+    const t = String(bodyText || "");
+    const ifsc = t.match(/\b[A-Z]{4}0[A-Z0-9]{6}\b/);
+    const acct = t.match(/\b(?:a\/c|account)\s*(?:no\.?|number)?\s*[:#-]?\s*\d{9,18}\b/i);
+    const iban = t.match(/\b[A-Z]{2}\d{2}[A-Z0-9]{10,30}\b/);
+    if (ifsc && acct) {
+      return hit(
+        "paymentAccountRequest",
+        "Message gives a bank account and IFSC to pay into",
+        `The message supplies an account number and IFSC (${ifsc[0]}) to send money to. Payment instructions delivered by email instead of through an invoice system are the standard shape of invoice and payroll fraud.`,
+        { kind: "text", ref: "body", text: quoteAround(t, Math.min(ifsc.index, acct.index), 90) }
+      );
+    }
+    if (iban && /(transfer|payment|remit|pay)/i.test(quoteAround(t, iban.index, iban[0].length))) {
+      return hit(
+        "paymentAccountRequest",
+        "Message gives an IBAN to pay into",
+        `The message supplies an IBAN (${iban[0]}) for a payment. Bank details delivered by email, rather than on an invoice you already expected, are the standard shape of invoice fraud.`,
+        { kind: "text", ref: "body", text: quoteAround(t, iban.index, iban[0].length) }
+      );
+    }
+    return null;
+  }
+  var UPI_HANDLES = [
+    "okhdfcbank",
+    "okicici",
+    "oksbi",
+    "okaxis",
+    "ybl",
+    "ibl",
+    "axl",
+    "paytm",
+    "upi",
+    "apl",
+    "airtel",
+    "fbl",
+    "jupiteraxis",
+    "naviaxis",
+    "slc",
+    "yesg",
+    "okbizaxis",
+    "axisb",
+    "hsbc",
+    "icici",
+    "sbi",
+    "kotak",
+    "idfcbank",
+    "barodampay",
+    "cnrb",
+    "pthdfc",
+    "ptaxis",
+    "ptsbi",
+    "waaxis",
+    "wahdfcbank",
+    "waicici",
+    "wasbi"
+  ];
+  function detectUpi(bodyText) {
+    const t = String(bodyText || "");
+    const handleAlt = UPI_HANDLES.join("|");
+    const re = new RegExp(`\\b([a-z0-9][a-z0-9._-]{1,40})@(${handleAlt})\\b`, "i");
+    const m = t.match(re);
+    if (!m) return null;
+    return {
+      hit: hit(
+        "upiVpa",
+        `Message carries a UPI ID (${m[1]}@${m[2]})`,
+        `The message gives a UPI address to pay or collect from (${m[1]}@${m[2]}). A UPI transfer leaves the account immediately and cannot be reversed, which is why refund and KYC scams route money this way instead of through a bank form.`,
+        { kind: "text", ref: "body", text: quoteAround(t, m.index, m[0].length) }
+      ),
+      vpa: m[0]
+    };
+  }
+  function detectUpiCollect(bodyText) {
+    const t = String(bodyText || "");
+    const moneyContext = /\b(?:refund|payment|amount|receive|credit|upi|pay|transfer|collect|cashback|money|rupees|rs\.?|inr)\b/i.test(t);
+    const patterns = [
+      { re: /\b(?:approve|accept|authori[sz]e)\b[^.]{0,30}\b(?:collect|payment|request|mandate)\b/i, label: "approve a collect request" },
+      { re: /\b(?:enter|share|type)\b[^.]{0,20}\b(?:upi|m-?pin|pin)\b/i, label: "enter a UPI PIN" },
+      { re: /\bscan\b[^.]{0,20}\b(?:qr|code)\b/i, label: "scan a QR code", needsMoney: true },
+      { re: /\b(?:money will be|amount will be)\b[^.]{0,40}\b(?:debited|deducted)\b/i, label: "money will be debited" }
+    ];
+    for (const p of patterns) {
+      if (p.needsMoney && !moneyContext) continue;
+      const m = t.match(p.re);
+      if (m) {
+        return hit(
+          "upiCollect",
+          `Message asks the reader to ${p.label}`,
+          `The wording asks the reader to ${p.label} ("${m[0].slice(0, 70)}"). In UPI, approving a collect request or entering a PIN *sends* money; no refund, cashback or KYC update ever needs it.`,
+          { kind: "text", ref: "body", text: quoteAround(t, m.index, m[0].length) }
+        );
+      }
+    }
+    return null;
+  }
+  function detectMacroPrompt(bodyText) {
+    const t = String(bodyText || "");
+    const m = t.match(/\b(?:enable|allow)\b[^.]{0,30}\b(?:macro|macros|editing|content|active ?x)\b|\bif (?:prompted|asked)\b[^.]{0,40}\b(?:enable|allow)\b/i);
+    if (!m) return null;
+    return hit(
+      "macroPrompt",
+      "Message tells the reader to enable macros or editing",
+      `The body instructs the reader to enable macros or editing ("${m[0].slice(0, 70)}"). Macro-enabled documents run code on open, so that instruction is the payload's trigger, not a formatting note.`,
+      { kind: "text", ref: "body", text: quoteAround(t, m.index, m[0].length) }
+    );
+  }
+  var PHONE_CANDIDATE = /\+?\d[\d\s().-]{6,18}\d/g;
+  var CALL_VERB = /\b(?:call|dial|phone|ring|contact|reach)\b/i;
+  var PRESSURE = /(immediately|right away|urgent|within \d+ ?(?:minutes|hours)|asap|to (?:avoid|prevent|stop|cancel|unlock|verify|confirm|release|claim)|before your|before it is)/i;
+  function digits(s) {
+    return String(s || "").replace(/\D/g, "");
+  }
+  function findPhoneNumbers(text) {
+    const t = String(text || "");
+    const out = [];
+    for (const m of t.matchAll(PHONE_CANDIDATE)) {
+      const raw = m[0].trim();
+      const n = digits(raw);
+      if (n.length < 8 || n.length > 15) continue;
+      const start = m.index;
+      const end = start + raw.length;
+      const before = t.slice(Math.max(0, start - 70), start);
+      const after = t.slice(end, end + 70);
+      out.push({ raw, digits: n, start, end, context: `${before}${raw}${after}`, nearCallVerb: CALL_VERB.test(before) || CALL_VERB.test(after) });
+    }
+    return out;
+  }
+  function detectCallbackPressure(bodyText) {
+    const t = String(bodyText || "");
+    const candidates = findPhoneNumbers(t).filter((c) => c.nearCallVerb);
+    for (const c of candidates) {
+      const window = quoteAround(t, c.start, c.end - c.start);
+      const pressured = PRESSURE.test(window);
+      if (!pressured) continue;
+      return {
+        hit: hit(
+          "callbackPressure",
+          `Message pushes a phone callback (${c.raw})`,
+          `The message points the reader at a phone number (${c.raw}) and puts a clock on the call. A number supplied by the message is controlled by whoever sent it; the number printed on your own card or statement is the only one worth calling.`,
+          { kind: "text", ref: "body", text: window }
+        ),
+        number: c.raw,
+        pressured
+      };
+    }
+    return null;
+  }
+  function detectChatAppCallback(bodyText) {
+    const t = String(bodyText || "");
+    const m = t.match(/\b(?:whatsapp|telegram|wa\.me|t\.me|signal)\b[^.]{0,60}(?:\+?\d[\d\s().-]{7,}\d|@[a-z0-9_]{4,})/i) || t.match(/\b(?:message|contact|reach|chat)\b[^.]{0,25}\b(?:us|me|them)?\b[^.]{0,15}\b(?:on|via|through)\b[^.]{0,15}\b(?:whatsapp|telegram)\b/i);
+    if (!m) return null;
+    return hit(
+      "chatAppCallback",
+      "Message moves the conversation to WhatsApp or Telegram",
+      `The message asks for contact over WhatsApp or Telegram ("${m[0].slice(0, 70)}"). Chat apps are where fake recruitment, fake support and investment fraud run: no audit trail, no company record, and an account that disappears.`,
+      { kind: "text", ref: "body", text: quoteAround(t, m.index, m[0].length) }
+    );
+  }
+  function detectQrCode(html, bodyText, attachments = []) {
+    const t = String(bodyText || "");
+    const h = String(html || "");
+    const textHit = t.match(/\b(?:scan|scanning)\b[^.]{0,25}\b(?:qr|code|barcode)\b/i);
+    const imgHit = h.match(/<img\b[^>]*(?:src|alt)\s*=\s*["'][^"']*qr[^"']*["'][^>]*>/i);
+    const fileHit = attachments.find((a) => /\bqr\b|qrcode/i.test(a.name || ""));
+    if (!textHit && !imgHit && !fileHit) return null;
+    const what = fileHit ? `the attached image "${fileHit.name}"` : imgHit ? "an embedded image" : "the wording";
+    return {
+      hit: hit(
+        "qrInBody",
+        "Message carries a QR code to scan",
+        `The message points at a QR code (${what}). A QR code is a link you cannot read before opening it: it hides the destination from mail filters, from link previews, and from you.`,
+        textHit ? { kind: "text", ref: "body", text: quoteAround(t, textHit.index, textHit[0].length) } : { kind: "attachment", ref: fileHit?.name || "embedded image", text: (imgHit || "")[0] || "" }
+      ),
+      hasText: Boolean(textHit),
+      file: fileHit?.name || ""
+    };
+  }
+  var ODD_CHARSETS = /* @__PURE__ */ new Set([
+    "iso-2022-jp",
+    "shift_jis",
+    "euc-kr",
+    "gb2312",
+    "gbk",
+    "gb18030",
+    "big5",
+    "koi8-r",
+    "koi8-u",
+    "windows-1251",
+    "iso-8859-5",
+    "tis-620",
+    "iso-8859-7",
+    "iso-8859-6",
+    "iso-8859-8",
+    "utf-7"
+  ]);
+  function detectEncodingAnomalies(parsed, bodyText, html) {
+    const out = [];
+    const ct = parsed.helpers?.first("content-type")?.value || "";
+    const cs = (ct.match(/charset\s*=\s*["']?([\w-]+)/i) || [])[1];
+    if (cs && ODD_CHARSETS.has(cs.toLowerCase())) {
+      out.push(hit(
+        "oddCharset",
+        `Message declares an unusual charset (${cs})`,
+        `The Content-Type declares charset "${cs}", a legacy or regional encoding that a normal business sender rarely uses and that some filters and mail clients decode differently.`,
+        { kind: "header", header: "Content-Type", line: parsed.helpers?.first("content-type")?.line, text: ct }
+      ));
+    }
+    const body = String(parsed.body || "");
+    const compact = body.replace(/\s+/g, "");
+    if (compact.length > 240 && /^[A-Za-z0-9+/=]+$/.test(compact) && !/[a-z]{4,}/i.test(String(bodyText || ""))) {
+      out.push(hit(
+        "base64Body",
+        "Body is base64 with no readable text",
+        "The body is a single base64 blob with no plain text. Content that only decodes in a specific client is a way to show one message to a reader and a different one to a filter.",
+        { kind: "text", ref: "body", text: compact.slice(0, 80) + "\u2026" }
+      ));
+    }
+    const entityFlood = (String(html || "").match(/&#x?[0-9a-f]{2,6};/gi) || []).length;
+    if (entityFlood >= 40) {
+      out.push(hit(
+        "entityFlood",
+        `Body encodes text as ${entityFlood} HTML entities`,
+        `The HTML body writes its text as ${entityFlood} numeric character references. That is a deliberate way to keep words out of a plain-text scan while still rendering normally.`,
+        { kind: "text", ref: "body (HTML)", text: `${entityFlood} numeric entities` }
+      ));
+    }
+    return out;
+  }
+  function detectMixedScript(bodyText, subject = "") {
+    const text = `${subject}
+${String(bodyText || "")}`;
+    const words = text.split(/[\s<>"'/\\()[\]{}]+/).filter((w) => w.length >= 3 && w.length <= 40);
+    const bad = [];
+    for (const w of words) {
+      const hasLatin = /[a-zA-Z]/.test(w);
+      const hasCyrGreek = /[\u0370-\u03ff\u0400-\u04ff]/.test(w);
+      if (hasLatin && hasCyrGreek) bad.push(w);
+    }
+    if (!bad.length) return null;
+    const sample = bad[0];
+    const idx = text.indexOf(sample);
+    return hit(
+      "mixedScriptBody",
+      `Word mixes Latin and Cyrillic/Greek letters: ${sample}`,
+      `The text contains ${bad.length} word${bad.length === 1 ? "" : "s"} that mix Latin letters with Cyrillic or Greek ones (${bad.slice(0, 3).join(", ")}). They render almost identically to the Latin spelling, which is how a lookalike brand name or domain is made to look genuine.`,
+      { kind: "text", ref: "body", text: quoteAround(text, idx < 0 ? 0 : idx, sample.length) }
+    );
+  }
+  function detectGenericGreeting(bodyText) {
+    const t = String(bodyText || "");
+    const m = t.match(/\bdear\s+(?:valued\s+)?(?:customer|user|client|member|cardholder|account holder|sir\s*\/\s*madam|sir or madam|customer)\b/i);
+    if (!m) return null;
+    return hit(
+      "genericGreeting",
+      `Generic greeting: "${m[0]}"`,
+      `The message opens with "${m[0]}" rather than the reader's name. A sender that actually holds the account has the name on file; bulk impersonation does not.`,
+      { kind: "text", ref: "body", text: quoteAround(t, m.index, m[0].length) }
+    );
+  }
+  function detectShouting(subject, bodyText) {
+    const out = [];
+    const s = String(subject || "").trim();
+    const sWords = s.split(/\s+/).filter((w) => /[a-z]/i.test(w));
+    const sCaps = sWords.filter((w) => w.length >= 3 && w === w.toUpperCase());
+    if (sWords.length >= 3 && sCaps.length / sWords.length >= 0.6) {
+      out.push(hit(
+        "allCapsSubject",
+        "Subject line is in capitals",
+        `The subject is written in capitals ("${s.slice(0, 70)}"). Shouting is how bulk pressure mail gets read before it is judged; marketing uses it too, so it is weighted down for bulk senders.`,
+        { kind: "text", ref: "subject", text: s.slice(0, 120) }
+      ));
+    }
+    const t = String(bodyText || "");
+    const bWords = t.split(/\s+/).filter((w) => /[a-z]/i.test(w) && w.length >= 3);
+    const bCaps = bWords.filter((w) => w === w.toUpperCase());
+    if (bWords.length >= 20 && bCaps.length >= 8 && bCaps.length / bWords.length >= 0.2) {
+      out.push(hit(
+        "allCapsBody",
+        `Body shouts in capitals (${bCaps.length} words)`,
+        `${bCaps.length} of ${bWords.length} words in the body are fully capitalised. Sustained shouting is a pressure device, not how a company writes about an account.`,
+        { kind: "text", ref: "body", text: bCaps.slice(0, 6).join(", ") }
+      ));
+    }
+    return out;
+  }
+  function detectExclamation(bodyText, subject) {
+    const text = `${subject || ""}
+${bodyText || ""}`;
+    const runs = (text.match(/!{2,}/g) || []).length;
+    const total = (text.match(/!/g) || []).length;
+    if (!runs && total < 4) return null;
+    return hit(
+      "exclamationRun",
+      `Excessive exclamation marks (${total})`,
+      `The message uses ${total} exclamation mark${total === 1 ? "" : "s"}${runs ? `, including ${runs} run${runs === 1 ? "" : "s"} of more than one` : ""}. A bank, a courier and a tax department do not punctuate like this.`,
+      { kind: "text", ref: "body", text: (text.match(/[^.!?]{0,60}!{2,}[^.!?]{0,20}/) || [""])[0].trim().slice(0, 120) }
+    );
+  }
+  function detectBrandCasing(text) {
+    const t = String(text || "");
+    const words = [...new Set(t.split(/[\s<>"'/\\()[\]{},;:]+/).filter((w) => w.length >= 4 && w.length <= 24))];
+    for (const w of words) {
+      if (!/^[A-Za-z0-9.]+$/.test(w)) continue;
+      const norm = normaliseLabel(w);
+      if (!norm) continue;
+      for (const b of BRANDS) {
+        const brandNorm = normaliseLabel(b.brand);
+        if (brandNorm.length < 4) continue;
+        if (norm !== brandNorm) continue;
+        if (w.toLowerCase() === b.brand) continue;
+        const idx = t.indexOf(w);
+        return hit(
+          "brandCasingAnomaly",
+          `Brand name written to look right but not be right: "${w}"`,
+          `"${w}" reads as ${b.name} but is not spelled the way ${b.name} spells it. A brand name built from lookalike characters is used to get past the eye and past exact-match filters at the same time.`,
+          { kind: "text", ref: "body", text: quoteAround(t, idx < 0 ? 0 : idx, w.length) }
+        );
+      }
+    }
+    return null;
+  }
+  function detectSpacedLetters(bodyText) {
+    const t = String(bodyText || "");
+    const m = t.match(/(?:\b[A-Za-z]\s){6,}[A-Za-z]\b/);
+    if (!m) return null;
+    return hit(
+      "spacedLetters",
+      "Letters are spaced out to break word matching",
+      `Part of the text is written with spaces between every letter ("${m[0].trim().slice(0, 40)}"). It renders as a word to a reader and as separate characters to a filter.`,
+      { kind: "text", ref: "body", text: quoteAround(t, m.index, m[0].length) }
+    );
+  }
+  function analyzeContent(ctx) {
+    const { parsed, bodyText, html, subject, fromDomain, attachments = [] } = ctx;
+    const hits = [];
+    const facts = { wallets: [], upiIds: [], phones: [], hasPasswordField: false, hasQr: false };
+    const pf = detectPasswordField(html);
+    if (pf) {
+      hits.push(pf);
+      facts.hasPasswordField = true;
+    }
+    const form = detectExternalForm(html, fromDomain);
+    if (form) hits.push(form);
+    const lure = detectLoginLure(bodyText);
+    if (lure) hits.push(lure);
+    const wallet = detectWalletAddress(bodyText);
+    if (wallet) {
+      facts.wallets.push(wallet.wallet);
+      if (wallet.payingContext) hits.push(wallet.hit);
+    }
+    const bank = detectBankAccountRequest(bodyText);
+    if (bank) hits.push(bank);
+    const upi = detectUpi(bodyText);
+    if (upi) {
+      facts.upiIds.push(upi.vpa);
+      hits.push(upi.hit);
+    }
+    const collect = detectUpiCollect(bodyText);
+    if (collect) hits.push(collect);
+    const macro = detectMacroPrompt(bodyText);
+    if (macro) hits.push(macro);
+    const call = detectCallbackPressure(bodyText);
+    if (call) {
+      facts.phones.push(call.number);
+      if (call.pressured) hits.push(call.hit);
+    }
+    const chat = detectChatAppCallback(bodyText);
+    if (chat) hits.push(chat);
+    const qr = detectQrCode(html, bodyText, attachments);
+    if (qr) {
+      hits.push(qr.hit);
+      facts.hasQr = true;
+    }
+    for (const h of detectEncodingAnomalies(parsed, bodyText, html)) hits.push(h);
+    const mixed = detectMixedScript(bodyText, subject);
+    if (mixed) hits.push(mixed);
+    const greeting = detectGenericGreeting(bodyText);
+    if (greeting) hits.push(greeting);
+    for (const h of detectShouting(subject, bodyText)) hits.push(h);
+    const excl = detectExclamation(bodyText, subject);
+    if (excl) hits.push(excl);
+    const casing = detectBrandCasing(`${subject}
+${bodyText}`);
+    if (casing) hits.push(casing);
+    const spaced = detectSpacedLetters(bodyText);
+    if (spaced) hits.push(spaced);
+    return { hits, facts };
+  }
+
+  // core/knownbad.js
+  var KNOWN_BAD = {
+    version: "2027-01-01",
+    note: "Seed list. Documentation-reserved names and structural fragments only. Extend it with your own feed; the shape is the contract.",
+    domains: [
+      "paypa1-secure.example",
+      "secure-login-verify.example",
+      "account-review-center.example",
+      "kyc-update-portal.example",
+      "parcel-fee-pay.example",
+      "sbi-kyc-verify.example"
+    ],
+    ips: [],
+    wallets: [],
+    upi: ["refund.collect@okaxis", "kyc.verify@ybl"],
+    senders: ["no-reply@mail-delivery92.example"],
+    subject: [
+      "your account has been limited",
+      "final warning: account closure",
+      "your parcel is held at customs"
+    ],
+    paths: [
+      "/kyc-verify",
+      "/account-verify",
+      "/secure-login",
+      "/customs-fee",
+      "/parcel-fee",
+      "/claim-prize",
+      "/upi-collect",
+      "/wp-content/uploads/session"
+    ]
+  };
+  function normHost(h) {
+    return String(h || "").toLowerCase().replace(/\.$/, "");
+  }
+  function normList(list) {
+    return Array.isArray(list) ? list.map((x) => String(x || "").toLowerCase().trim()).filter(Boolean) : [];
+  }
+  function matchKnownBad(input, list = KNOWN_BAD) {
+    const domains = normList(list.domains);
+    const ips = normList(list.ips);
+    const wallets = normList(list.wallets);
+    const upis = normList(list.upi);
+    const senders = normList(list.senders);
+    const subjects = normList(list.subject);
+    const paths = normList(list.paths);
+    const hits = [];
+    const matched = { domains: [], ips: [], wallets: [], upi: [], senders: [], subject: [], paths: [] };
+    const hosts = (input.hosts || []).map(normHost).filter(Boolean);
+    if (input.fromDomain) hosts.push(normHost(input.fromDomain));
+    for (const h of new Set(hosts)) {
+      const hit2 = domains.find((d) => h === d || h.endsWith("." + d));
+      if (hit2) matched.domains.push(h);
+    }
+    if (matched.domains.length) {
+      const d = matched.domains[0];
+      hits.push({
+        key: "knownBadDomain",
+        category: "reputation",
+        title: `Listed indicator: ${d}`,
+        detail: `${d} appears on the indicator list bundled with this build (or one you added to it). A listed host is the strongest single signal the engine can report, short of a confirmed credential form.`,
+        evidence: { kind: "url", ref: d, text: `matched list entry: ${d}` }
+      });
+    }
+    for (const ip of (input.ips || []).map((x) => String(x || "").trim())) {
+      if (ip && ips.includes(ip.toLowerCase())) matched.ips.push(ip);
+    }
+    if (matched.ips.length) {
+      hits.push({
+        key: "knownBadIp",
+        category: "reputation",
+        title: `Sending IP is on the indicator list: ${matched.ips[0]}`,
+        detail: `A relay in this message (${matched.ips.join(", ")}) is a listed indicator.`,
+        evidence: { kind: "header", header: "Received", text: matched.ips.join(", ") }
+      });
+    }
+    const body = String(input.bodyText || "");
+    const bodyLower = body.toLowerCase();
+    for (const w of input.wallets || []) {
+      if (w && wallets.includes(String(w).toLowerCase())) matched.wallets.push(w);
+    }
+    if (matched.wallets.length) {
+      hits.push({
+        key: "knownBadWallet",
+        category: "reputation",
+        title: `Crypto address is on the indicator list: ${matched.wallets[0]}`,
+        detail: "The wallet this message asks you to pay is a listed indicator, which means it has been reported before.",
+        evidence: { kind: "text", ref: "body", text: matched.wallets.join(", ") }
+      });
+    }
+    for (const u of input.upiIds || []) {
+      if (u && upis.includes(String(u).toLowerCase())) matched.upi.push(u);
+    }
+    if (matched.upi.length) {
+      hits.push({
+        key: "knownBadUpi",
+        category: "reputation",
+        title: `UPI ID is on the indicator list: ${matched.upi[0]}`,
+        detail: "The UPI address this message asks you to pay or approve is a listed indicator.",
+        evidence: { kind: "text", ref: "body", text: matched.upi.join(", ") }
+      });
+    }
+    const from = String(input.fromAddress || "").toLowerCase();
+    if (from && senders.includes(from)) {
+      matched.senders.push(from);
+      hits.push({
+        key: "knownBadSender",
+        category: "reputation",
+        title: `Sender address is on the indicator list: ${from}`,
+        detail: `${from} is a listed sender address.`,
+        evidence: { kind: "header", header: "From", text: from }
+      });
+    }
+    const subject = String(input.subject || "").toLowerCase();
+    for (const frag of subjects) {
+      if (subject.includes(frag)) matched.subject.push(frag);
+    }
+    if (matched.subject.length) {
+      hits.push({
+        key: "knownBadSubject",
+        category: "reputation",
+        title: `Subject matches a listed campaign line`,
+        detail: `The subject contains "${matched.subject[0]}", a phrase from a listed campaign. Subject lines are reused across a whole phishing run, which is why they are worth matching.`,
+        evidence: { kind: "text", ref: "subject", text: subject.slice(0, 160) }
+      });
+    }
+    for (const u of input.urls || []) {
+      let path = "";
+      try {
+        path = new URL(u).pathname.toLowerCase();
+      } catch {
+        path = String(u || "").toLowerCase();
+      }
+      if (!path) continue;
+      for (const frag of paths) {
+        if (path.includes(frag)) matched.paths.push(frag);
+      }
+    }
+    if (matched.paths.length) {
+      hits.push({
+        key: "knownBadPath",
+        category: "reputation",
+        title: `Link path matches a listed pattern: ${matched.paths[0]}`,
+        detail: `A link in the message points at a path that matches a listed campaign pattern (${matched.paths.join(", ")}). Path fragments survive domain rotation, so they are worth matching even when the host is new.`,
+        evidence: { kind: "url", ref: matched.paths[0], text: matched.paths.join(", ") }
+      });
+    }
+    return { hits, matched, listVersion: list.version || "custom", bodyLength: bodyLower.length };
+  }
+  function mergeLists(base, extra) {
+    if (!extra) return base;
+    const out = { ...base, version: extra.version || base.version };
+    for (const k of ["domains", "ips", "wallets", "upi", "senders", "subject", "paths"]) {
+      out[k] = [.../* @__PURE__ */ new Set([...base[k] || [], ...extra[k] || []])];
+    }
+    return out;
+  }
+
+  // core/history.js
+  var RECORD_VERSION = 1;
+  var MAX_DOMAINS = 12;
+  var MAX_LINK_DOMAINS = 40;
+  var MAX_VERDICTS = 10;
+  function senderKey(fromAddress) {
+    const a = String(fromAddress || "").trim().toLowerCase();
+    return a || "";
+  }
+  function newRecord(key, now = Date.now()) {
+    return {
+      v: RECORD_VERSION,
+      key,
+      firstSeen: now,
+      lastSeen: now,
+      count: 0,
+      domains: [],
+      linkDomains: [],
+      pressureAvg: 0,
+      sawMoneyRequest: false,
+      verdicts: []
+    };
+  }
+  function pushCapped(list, value, cap) {
+    if (!value) return list;
+    const next = list.includes(value) ? list : [...list, value];
+    return next.slice(-cap);
+  }
+  function updateRecord(record, obs, now = Date.now()) {
+    const key = senderKey(obs.fromAddress);
+    const r = record && record.key === key ? { ...record } : newRecord(key, now);
+    const count = (r.count || 0) + 1;
+    const pressure = Number(obs.pressureCount || 0);
+    const pressureAvg = ((r.pressureAvg || 0) * (count - 1) + pressure) / count;
+    return {
+      v: RECORD_VERSION,
+      key,
+      firstSeen: r.firstSeen || now,
+      lastSeen: now,
+      count,
+      domains: pushCapped(r.domains || [], String(obs.fromDomain || "").toLowerCase(), MAX_DOMAINS),
+      linkDomains: (obs.linkDomains || []).reduce(
+        (acc, d) => pushCapped(acc, String(d || "").toLowerCase(), MAX_LINK_DOMAINS),
+        r.linkDomains || []
+      ),
+      pressureAvg: Math.round(pressureAvg * 100) / 100,
+      sawMoneyRequest: Boolean(r.sawMoneyRequest || obs.moneyRequest),
+      verdicts: [...r.verdicts || [], obs.verdict || ""].filter(Boolean).slice(-MAX_VERDICTS)
+    };
+  }
+  function evaluateHistory(record, obs) {
+    const hits = [];
+    if (!record || !record.count) {
+      return {
+        hits: [
+          {
+            key: "firstContact",
+            category: "history",
+            title: "First message from this sender on this device",
+            detail: "This address has not written to this device before. Most first messages are ordinary \u2014 a new sender is normal \u2014 so this is context, not an accusation. It matters when the message also asks for money, a password or a decision.",
+            evidence: { kind: "text", ref: "local history", text: `no earlier message from ${senderKey(obs.fromAddress)}` }
+          }
+        ],
+        isFirst: true
+      };
+    }
+    const known = (record.domains || []).filter(Boolean);
+    const domain = String(obs.fromDomain || "").toLowerCase();
+    if (known.length && domain && !known.includes(domain)) {
+      hits.push({
+        key: "senderDomainChanged",
+        category: "history",
+        title: `Sender has written before from ${known[0]}, now from ${domain}`,
+        detail: `This device has received ${record.count} earlier message${record.count === 1 ? "" : "s"} from ${senderKey(obs.fromAddress)}, sent from ${known.slice(0, 3).join(", ")}. This one comes from ${domain}. The same mailbox address cannot move between domains: a different domain under the same address is either a forgery or a lookalike of the one you know.`,
+        evidence: {
+          kind: "text",
+          ref: "local history",
+          text: `known domain${known.length === 1 ? "" : "s"}: ${known.slice(0, 3).join(", ")}
+this message: ${domain}`
+        }
+      });
+    }
+    const pressure = Number(obs.pressureCount || 0);
+    const baseline = Number(record.pressureAvg || 0);
+    if (pressure >= 3 && pressure >= baseline + 2) {
+      hits.push({
+        key: "toneShift",
+        category: "history",
+        title: "Sudden change of tone from a sender you know",
+        detail: `Earlier messages from this address carried about ${baseline.toFixed(1)} pressure cue${baseline === 1 ? "" : "s"} on average; this one carries ${pressure}. A sender whose register changes that sharply is often a compromised mailbox being used by someone else.`,
+        evidence: { kind: "text", ref: "local history", text: `baseline ${baseline} \u2192 now ${pressure} pressure cues` }
+      });
+    }
+    if (obs.moneyRequest && !record.sawMoneyRequest) {
+      hits.push({
+        key: "firstMoneyRequest",
+        category: "history",
+        title: "First money request from this sender",
+        detail: `This address has written ${record.count} time${record.count === 1 ? "" : "s"} before without asking for a payment; this message does. A first payment request on a known thread is the point where invoice fraud lands, and it is worth confirming on a channel you already trust.`,
+        evidence: { kind: "text", ref: "local history", text: `no earlier payment request from ${senderKey(obs.fromAddress)}` }
+      });
+    }
+    const knownLinks = record.linkDomains || [];
+    const fresh = (obs.linkDomains || []).filter((d) => d && !knownLinks.includes(d));
+    if (knownLinks.length >= 3 && fresh.length && record.count >= 2) {
+      hits.push({
+        key: "newLinkDomain",
+        category: "history",
+        title: `Link to a domain this sender has never used (${fresh[0]})`,
+        detail: `Earlier messages from this address linked to ${knownLinks.slice(0, 3).join(", ")}; this one links to ${fresh.slice(0, 3).join(", ")}. A known sender suddenly pointing at a new domain is the usual shape of a hijacked account or a spoofed display name.`,
+        evidence: { kind: "url", ref: fresh[0], text: `new for this sender: ${fresh.slice(0, 3).join(", ")}` }
+      });
+    }
+    return { hits, isFirst: false };
+  }
+
   // core/analyzer.js
   var PRESSURE_PATTERNS = [
     { re: /\burgent(?:ly)?\b/i, label: "urgent" },
@@ -1065,6 +2547,16 @@ ${body}`;
     { re: /\b(?:reimburse|refund) you\b/i, label: "promise of reimbursement" },
     { re: /\bkeep this (?:between us|confidential)\b/i, label: "secrecy request" }
   ];
+  var THREAT_PATTERNS = [
+    { re: /\baccount will be (?:closed|terminated|frozen|suspended|blocked|deactivated)\b/i, label: "account will be closed" },
+    { re: /\b(?:legal action|prosecut|law ?suit|lawsuit|court proceedings)\b/i, label: "legal action threatened" },
+    { re: /\b(?:permanently|irreversibly) (?:deleted|blocked|disabled|closed)\b/i, label: "permanent loss threatened" },
+    { re: /\b(?:lose|losing) (?:access|your account|all your)\b/i, label: "loss of access threatened" },
+    { re: /\b(?:fine|penalty|late fee|surcharge) (?:of|will be|applicable|applied)\b/i, label: "financial penalty threatened" },
+    { re: /\b(?:failure to (?:comply|act|respond|verify))\b/i, label: "failure-to-comply threat" },
+    { re: /\b(?:your (?:account|data|files) (?:has|have) been (?:flagged|marked|reported))\b/i, label: "account flagged" },
+    { re: /\b(?:will be (?:shared|reported|forwarded) to (?:the )?(?:police|authorities|credit bureau))\b/i, label: "report threat" }
+  ];
   var WEIGHTS = {
     // authentication
     dmarcFail: 24,
@@ -1080,6 +2572,7 @@ ${body}`;
     senderBrandImpersonation: 30,
     dkimDomainMismatch: 10,
     messageIdDomainMismatch: 4,
+    freeMailBrandClaim: 14,
     // links
     lookalikeLink: 26,
     brandDomainLink: 22,
@@ -1091,6 +2584,15 @@ ${body}`;
     freshDomain7: 24,
     freshDomain30: 14,
     freshDomain90: 7,
+    brandSubdomain: 28,
+    anchorBrandMismatch: 18,
+    riskyTld: 6,
+    openRedirectParam: 12,
+    redirectChainLong: 6,
+    redirectToOtherDomain: 5,
+    senderDomainFresh: 22,
+    senderDomainShape: 6,
+    senderRiskyTld: 8,
     // attachments
     executableAttachment: 28,
     doubleExtensionAttachment: 32,
@@ -1106,9 +2608,53 @@ ${body}`;
     becRequest: 22,
     obfuscatedBody: 9,
     hiddenText: 8,
+    threatPerHit: 5,
+    threatCap: 14,
+    passwordField: 26,
+    formToExternalHost: 16,
+    loginLure: 8,
+    walletAddress: 20,
+    paymentAccountRequest: 14,
+    upiVpa: 12,
+    upiCollect: 16,
+    macroPrompt: 10,
+    callbackPressure: 7,
+    chatAppCallback: 8,
+    qrInBody: 7,
+    oddCharset: 4,
+    base64Body: 6,
+    entityFlood: 7,
+    mixedScriptBody: 18,
+    genericGreeting: 4,
+    allCapsSubject: 3,
+    allCapsBody: 3,
+    exclamationRun: 3,
+    brandCasingAnomaly: 6,
+    spacedLetters: 4,
     // transport
     privateHop: 7,
     receivedFromMismatch: 5,
+    receivedSingleHop: 4,
+    receivedTimeGap: 8,
+    receivedDateInversion: 12,
+    dateHeaderSkew: 7,
+    internalRelayName: 7,
+    hostingSendingIp: 4,
+    residentialSendingIp: 9,
+    // bundled indicator list
+    knownBadDomain: 45,
+    knownBadIp: 40,
+    knownBadWallet: 40,
+    knownBadUpi: 40,
+    knownBadSender: 40,
+    knownBadSubject: 14,
+    knownBadPath: 12,
+    // sender history held on this device
+    firstContact: 2,
+    senderDomainChanged: 18,
+    toneShift: 8,
+    firstMoneyRequest: 10,
+    newLinkDomain: 9,
     // reassuring (negative) — only applied when the identity is not impersonated
     spfPass: -6,
     dkimPass: -6,
@@ -1136,7 +2682,7 @@ ${body}`;
     if (w > 0) return "low";
     return "info";
   }
-  function headerEvidence(header, note) {
+  function headerEvidence2(header, note) {
     if (!header) return null;
     return {
       kind: "header",
@@ -1194,7 +2740,7 @@ ${body}`;
       const a = authByMethod[method];
       if (!a) continue;
       authSummary[method] = { outcome: a.outcome, domain: a.domain };
-      const ev = headerEvidence(a.header, `${method}=${a.outcome}${a.domain ? " (" + a.domain + ")" : ""}`);
+      const ev = headerEvidence2(a.header, `${method}=${a.outcome}${a.domain ? " (" + a.domain + ")" : ""}`);
       if (PASS.has(a.outcome)) {
         const w = method === "spf" ? WEIGHTS.spfPass : method === "dkim" ? WEIGHTS.dkimPass : WEIGHTS.dmarcPass;
         const f = mkFinding({
@@ -1245,7 +2791,7 @@ ${body}`;
         title: "SPF, DKIM and DMARC all passed",
         detail: "All three authentication mechanisms aligned and passed for the sender's own domain \u2014 consistent with a genuinely authorised sender.",
         weight: WEIGHTS.allAuthPass,
-        evidence: headerEvidence(p.authResultsHeaders[0]?.header, "combined result")
+        evidence: headerEvidence2(p.authResultsHeaders[0]?.header, "combined result")
       });
       findings.push(f);
       creditFindings.push(f);
@@ -1268,7 +2814,7 @@ ${body}`;
           title: "Return-Path domain differs from From domain",
           detail: `The visible sender is ${p.from.address} (${fromDomain}) but the envelope Return-Path is ${p.returnPath.address} (${rpDomain}). Bounces and the true origin point elsewhere than the claimed sender.`,
           weight: WEIGHTS.returnPathMismatch,
-          evidence: headerEvidence(p.returnPath.header, `Return-Path domain ${rpDomain} \u2260 From domain ${fromDomain}`)
+          evidence: headerEvidence2(p.returnPath.header, `Return-Path domain ${rpDomain} \u2260 From domain ${fromDomain}`)
         }));
       } else {
         const f = mkFinding({
@@ -1277,7 +2823,7 @@ ${body}`;
           title: "Return-Path aligns with From",
           detail: `Return-Path (${rpDomain}) and From (${fromDomain}) share the same registrable domain.`,
           weight: WEIGHTS.returnPathAligned,
-          evidence: headerEvidence(p.returnPath.header, "aligned")
+          evidence: headerEvidence2(p.returnPath.header, "aligned")
         });
         findings.push(f);
         creditFindings.push(f);
@@ -1290,7 +2836,7 @@ ${body}`;
         title: "Reply-To points to a different domain",
         detail: `Replies would go to ${p.replyTo.address} (${replyDomain}), not the From domain ${fromDomain}. A common trick to harvest responses away from the spoofed brand, and the signature move in invoice and CEO fraud.`,
         weight: WEIGHTS.replyToMismatch,
-        evidence: headerEvidence(p.replyTo.header, `Reply-To ${replyDomain} \u2260 From ${fromDomain}`)
+        evidence: headerEvidence2(p.replyTo.header, `Reply-To ${replyDomain} \u2260 From ${fromDomain}`)
       }));
     }
     if (fromDomain && senderImpersonates) {
@@ -1301,63 +2847,34 @@ ${body}`;
         title: brand ? `Sender domain impersonates ${brand}: ${fromDomain}` : `Sender domain imitates a known brand: ${fromDomain}`,
         detail: `The From domain "${fromDomain}" contains the name of ${brand || "a known brand"} but is not ${fromCls.lookalike?.domain || "that brand's real domain"}. An organisation's own mail never comes from a lookalike of its name.`,
         weight: WEIGHTS.senderBrandImpersonation,
-        evidence: headerEvidence(p.from.header, `${fromDomain} imitates ${brand || "a brand"}`)
+        evidence: headerEvidence2(p.from.header, `${fromDomain} imitates ${brand || "a brand"}`)
       }));
     }
     let displaySpoof = false;
+    let freeMailClaim = false;
     if (p.from?.display) {
-      const disp = p.from.display.toLowerCase();
-      const brandHit = [
-        "paypal",
-        "microsoft",
-        "apple",
-        "amazon",
-        "google",
-        "netflix",
-        "facebook",
-        "instagram",
-        "linkedin",
-        "chase",
-        "wells fargo",
-        "bank of america",
-        "dhl",
-        "fedex",
-        "ups",
-        "usps",
-        "dropbox",
-        "docusign",
-        "coinbase",
-        "binance",
-        "office 365",
-        "microsoft 365",
-        "outlook",
-        "icloud",
-        "it support",
-        "it helpdesk",
-        "help desk",
-        "security team",
-        "support team",
-        "hdfc",
-        "icici",
-        "sbi",
-        "axis bank"
-      ].find((b) => disp.includes(b));
-      if (brandHit && fromDomain) {
-        const brandToken = brandHit.replace(/\s+/g, "");
-        const aligned = registrableDomain(fromDomain).startsWith(brandToken) || fromDomain.includes(`${brandToken}.`);
-        if (!aligned) {
+      const disp = p.from.display;
+      const dispLower = disp.toLowerCase();
+      const invoked = brandsInText(disp).filter(
+        (b) => !(fromDomain && isBrandDomain(fromDomain, b))
+      );
+      const brand = invoked[0];
+      if (brand && fromDomain) {
+        const domainTokens = fromDomain.split(".").flatMap((l) => l.split("-"));
+        const agrees = domainTokens.includes(brand.brand);
+        if (!agrees) {
           findings.push(mkFinding({
             id: "id-displayname-spoof",
             category: "identity",
-            title: `Display name claims "${p.from.display}" but domain is ${fromDomain}`,
-            detail: `The From display name invokes "${brandHit}" while the actual address domain is ${fromDomain}, which is not that organisation's domain. Display names are free text and are a primary impersonation vector.`,
+            title: `Display name claims "${brand.name}" but domain is ${fromDomain}`,
+            detail: `The From display name invokes ${brand.name} ("${disp}") while the actual address domain is ${fromDomain}, which is not a domain ${brand.name} sends from (${brand.domains.slice(0, 2).join(", ")}). Display names are free text: a client shows the name and hides the domain, which makes this the cheapest impersonation there is.`,
             weight: WEIGHTS.displayNameBrandSpoof,
-            evidence: headerEvidence(p.from.header, `display "${p.from.display}" vs domain ${fromDomain}`)
+            evidence: headerEvidence2(p.from.header, `display "${disp}" vs domain ${fromDomain}`)
           }));
           displaySpoof = true;
         }
       }
-      const dispAddr = disp.match(/[^\s]+@[^\s]+/);
+      const dispAddr = dispLower.match(/[^\s]+@[^\s]+/);
       if (dispAddr && p.from.address && !dispAddr[0].includes(fromDomain)) {
         findings.push(mkFinding({
           id: "id-displayname-fakeaddr",
@@ -1365,7 +2882,71 @@ ${body}`;
           title: "Display name shows a different email address",
           detail: `The display name reads like "${dispAddr[0]}" but the real address is ${p.from.address}. Clients often show only the display name.`,
           weight: WEIGHTS.fromDisplayLooksLikeAddress,
-          evidence: headerEvidence(p.from.header, "display-name shows a false address")
+          evidence: headerEvidence2(p.from.header, "display-name shows a false address")
+        }));
+      }
+    }
+    if (fromDomain && isFreeMail(fromDomain)) {
+      const provider = freeMailProvider(fromDomain);
+      const disp = p.from?.display || "";
+      const companyWords = /\b(bank|support|service|services|team|helpdesk|help desk|security|billing|accounts?|payroll|hr|recruit|recruitment|official|department|pvt|ltd|limited|inc|llc|corp|corporation|company|foundation|university|college|council|ministry|govt|government|refund|refunds|delivery|courier|logistics|verify|verification|kyc)\b/i;
+      const brands = brandsInText(disp);
+      if (brands.length || companyWords.test(disp)) {
+        findings.push(mkFinding({
+          id: "id-freemail-claim",
+          category: "identity",
+          title: `Organisation name sent from a free mailbox (${provider?.name || fromDomain})`,
+          detail: `${disp ? `The display name "${disp}" claims` : "The message claims"} an organisation, but it was sent from ${fromDomain}, a free consumer mailbox${provider ? ` at ${provider.name}` : ""}. A bank, a courier or a support desk writes from its own domain, never from a personal mailbox, because a personal mailbox is free, disposable and unverifiable.`,
+          weight: WEIGHTS.freeMailBrandClaim,
+          evidence: headerEvidence2(p.from.header, `From domain ${fromDomain} is a free mailbox provider`)
+        }));
+        freeMailClaim = true;
+      }
+    }
+    const senderReg = fromDomain ? registrableDomain(fromDomain) : "";
+    const senderRdap = senderReg ? rdap[senderReg] || rdap[fromDomain] : null;
+    if (senderReg && senderRdap && typeof senderRdap.ageDays === "number" && senderRdap.ageDays >= 0 && !senderImpersonates) {
+      const age = senderRdap.ageDays;
+      if (age <= 30) {
+        findings.push(mkFinding({
+          id: "id-sender-domain-fresh",
+          category: "identity",
+          title: `Sender domain is ${age} days old: ${senderReg}`,
+          detail: `${senderReg} was registered on ${senderRdap.created} \u2014 ${age} days before this message. A domain that new cannot have the account history, the sender reputation or the customer relationship the message claims.`,
+          weight: WEIGHTS.senderDomainFresh,
+          evidence: headerEvidence2(p.from.header, `${senderReg} registered ${senderRdap.created}`)
+        }));
+      } else if (age <= 90) {
+        findings.push(mkFinding({
+          id: "id-sender-domain-recent",
+          category: "identity",
+          title: `Sender domain is recently registered: ${senderReg} (${age} days)`,
+          detail: `${senderReg} was registered on ${senderRdap.created}, ${age} days ago. Recent registration is not proof of anything on its own, but combined with a payment or credential request it is how throwaway infrastructure looks.`,
+          weight: 10,
+          evidence: headerEvidence2(p.from.header, `${senderReg} registered ${senderRdap.created}`)
+        }));
+      }
+    }
+    if (senderReg && !senderImpersonates && !isFreeMail(fromDomain)) {
+      const shape = hostShape(senderReg);
+      if (shape.length >= 2) {
+        findings.push(mkFinding({
+          id: "id-sender-domain-shape",
+          category: "identity",
+          title: `Sender domain has a throwaway shape: ${senderReg}`,
+          detail: `The sender domain ${senderReg} shows ${shape.join("; ")}. Domains built that way are registered in bulk for short-lived campaigns; a company that has been trading for years does not need them.`,
+          weight: WEIGHTS.senderDomainShape,
+          evidence: headerEvidence2(p.from.header, shape.join("; "))
+        }));
+      }
+      if (isRiskyTld(senderReg)) {
+        findings.push(mkFinding({
+          id: "id-sender-domain-tld",
+          category: "identity",
+          title: `Sender domain uses a high-abuse TLD (.${tldOf(senderReg)})`,
+          detail: `The sender domain ends in .${tldOf(senderReg)}, a TLD that is free or cheap to register in bulk and carries a disproportionate share of phishing. Ordinary sites use it too, so this counts as supporting evidence rather than proof.`,
+          weight: WEIGHTS.senderRiskyTld,
+          evidence: headerEvidence2(p.from.header, `.${tldOf(senderReg)}`)
         }));
       }
     }
@@ -1379,7 +2960,7 @@ ${body}`;
           title: `DKIM signed by an unrelated domain (${mismatch})`,
           detail: `The message is signed by ${mismatch}, not by ${fromDomain}. A signature that verifies for a different domain proves only that someone signed it, not that the From domain sent it.`,
           weight: WEIGHTS.dkimDomainMismatch,
-          evidence: headerEvidence(p.dkimSignatures.find((d) => d.domain === mismatch)?.header, `d=${mismatch}`)
+          evidence: headerEvidence2(p.dkimSignatures.find((d) => d.domain === mismatch)?.header, `d=${mismatch}`)
         }));
       }
     }
@@ -1392,7 +2973,7 @@ ${body}`;
           title: "Message-ID belongs to a different domain",
           detail: `The Message-ID is issued by ${mid[1]} while the sender claims ${fromDomain}. Legitimate mail infrastructure usually stamps its own domain here.`,
           weight: WEIGHTS.messageIdDomainMismatch,
-          evidence: headerEvidence(p.messageIdHeader, `Message-ID domain ${mid[1]}`)
+          evidence: headerEvidence2(p.messageIdHeader, `Message-ID domain ${mid[1]}`)
         }));
       }
     }
@@ -1405,7 +2986,7 @@ ${body}`;
         title: "Received chain contains a private-address hop",
         detail: `A Received header records a private or loopback address (${privateHops[0].ip}). A message that claims to originate from an external domain but passed through a private hop was relayed by something on the sender's own network, not by the domain it names.`,
         weight: WEIGHTS.privateHop,
-        evidence: headerEvidence(privateHops[0].header, `hop ip ${privateHops[0].ip}`)
+        evidence: headerEvidence2(privateHops[0].header, `hop ip ${privateHops[0].ip}`)
       }));
     }
     if (hops.length && fromDomain) {
@@ -1417,7 +2998,7 @@ ${body}`;
           title: "First Received hop is not the sender's domain",
           detail: `The earliest hop records "${firstFrom}" while the From domain is ${fromDomain}. The message entered the mail stream from a host unrelated to the sender it claims.`,
           weight: WEIGHTS.receivedFromMismatch,
-          evidence: headerEvidence(hops[hops.length - 1].header, `from ${firstFrom}`)
+          evidence: headerEvidence2(hops[hops.length - 1].header, `from ${firstFrom}`)
         }));
       }
     }
@@ -1454,6 +3035,17 @@ renders as  ${l.homoglyph.shown}` }
           detail: `The link goes to "${l.host}", which uses the name of a well-known brand but is not that brand's domain. Brand names in someone else's domain are the cheapest impersonation there is.`,
           weight: WEIGHTS.brandDomainLink,
           evidence: { kind: "url", ref: l.url, text: l.host }
+        }));
+      } else if (l.brandSubdomain) {
+        const bs = l.brandSubdomain;
+        findings.push(mkFinding({
+          id: `link-brandsub-${l.host}`,
+          category: "links",
+          title: `Brand used as a subdomain of someone else's domain: ${l.host}`,
+          detail: `The host reads as ${bs.name} but the registrable domain is ${bs.registrable}, which belongs to whoever registered it \u2014 not to ${bs.name} (${bs.domain}). Everything to the left of a domain is free text: "${bs.brand}." in front of a domain is decoration, and the domain is where the click lands.`,
+          weight: WEIGHTS.brandSubdomain,
+          evidence: { kind: "url", ref: l.url, text: `${l.host}
+registrable domain: ${bs.registrable}`, note: `${bs.name} owns ${bs.domain}` }
         }));
       }
       if (l.flags.includes("punycode") && !l.homoglyph) {
@@ -1496,6 +3088,57 @@ renders as  ${l.homoglyph.shown}` }
           evidence: { kind: "url", ref: l.url, text: `shown: ${l.mismatch.shownHost}
 real:  ${l.mismatch.realHost}` }
         }));
+      }
+      if (l.anchorBrand) {
+        findings.push(mkFinding({
+          id: `link-anchorbrand-${l.host}`,
+          category: "links",
+          title: `Link text names ${l.anchorBrand.brands.join(" / ")} but goes to ${l.anchorBrand.realHost}`,
+          detail: `The words on the link say ${l.anchorBrand.brands.join(" / ")}; the link itself goes to ${l.anchorBrand.realHost}. Anchor text is what a reader trusts and the href is what runs, and this link makes them disagree.`,
+          weight: WEIGHTS.anchorBrandMismatch,
+          evidence: { kind: "url", ref: l.url, text: `shown: ${l.text.slice(0, 90)}
+real:  ${l.anchorBrand.realHost}` }
+        }));
+      }
+      if (isRiskyTld(l.host)) {
+        findings.push(mkFinding({
+          id: `link-tld-${l.host}`,
+          category: "links",
+          title: `Link uses a high-abuse TLD (.${tldOf(l.host)})`,
+          detail: `The link points at a .${tldOf(l.host)} domain. These TLDs are free or cheap in bulk and carry a disproportionate share of phishing; ordinary sites use them too, so this is supporting evidence rather than proof.`,
+          weight: WEIGHTS.riskyTld,
+          evidence: { kind: "url", ref: l.url, text: l.host }
+        }));
+      }
+      if (l.embedded) {
+        findings.push(mkFinding({
+          id: `link-openredirect-${l.host}`,
+          category: "links",
+          title: `Link hides its destination in a "${l.embedded.param}" parameter`,
+          detail: `The link points at ${l.host} but carries another address inside its "${l.embedded.param}" parameter, which resolves to ${l.embedded.host}. Whatever the visible host is, the reader lands wherever that parameter says \u2014 and the host can be a genuine site being used as a redirector.`,
+          weight: WEIGHTS.openRedirectParam,
+          evidence: { kind: "url", ref: l.url, text: `parameter ${l.embedded.param} \u2192 ${l.embedded.host}` }
+        }));
+      }
+      if (l.redirect && Array.isArray(l.redirect.chain) && l.redirect.chain.length >= 3) {
+        const hopsSeen = l.redirect.chain.map((c) => {
+          try {
+            return new URL(c.url).hostname;
+          } catch {
+            return "";
+          }
+        }).filter(Boolean);
+        const distinct = [...new Set(hopsSeen.map((h) => registrableDomain(h)))];
+        if (distinct.length >= 2) {
+          findings.push(mkFinding({
+            id: `link-redirectchain-${l.host}`,
+            category: "links",
+            title: `Link passes through ${l.redirect.chain.length} redirects across ${distinct.length} domains`,
+            detail: `Following the link took ${l.redirect.chain.length} hops: ${hopsSeen.slice(0, 5).join(" \u2192 ")}. Chained redirects across unrelated domains are used to wear out a link scanner and to keep the final page out of the first hop's reputation.`,
+            weight: WEIGHTS.redirectChainLong,
+            evidence: { kind: "url", ref: l.url, text: hopsSeen.slice(0, 5).join("\n\u2192 ") }
+          }));
+        }
       }
       if (l.rdap && typeof l.rdap.ageDays === "number" && l.rdap.ageDays >= 0) {
         const age = l.rdap.ageDays;
@@ -1642,6 +3285,136 @@ real:  ${l.mismatch.realHost}` }
         evidence: { kind: "text", ref: "body", text: `${zeroWidth} zero-width characters` }
       }));
     }
+    const threatHits = THREAT_PATTERNS.filter((pat) => pat.re.test(haystack)).map((pat) => pat.label);
+    if (threatHits.length) {
+      const w = Math.min(WEIGHTS.threatCap, threatHits.length * WEIGHTS.threatPerHit) * pressureFactor;
+      findings.push(mkFinding({
+        id: "content-threat",
+        category: "content",
+        title: `Threat wording (${threatHits.length} cue${threatHits.length > 1 ? "s" : ""})`,
+        detail: `The message names what the reader loses by not complying: ${threatHits.map((h) => `"${h}"`).join(", ")}. A threat converts a request into an emergency, which is the point.${bulk ? " Weighted down: this is bulk mail, where some of this wording is marketing." : ""}`,
+        weight: w,
+        evidence: { kind: "text", ref: "body", text: threatHits.join(", ") }
+      }));
+    }
+    const bodyFacts = analyzeContent({
+      parsed: p,
+      bodyText,
+      html: p.body,
+      subject: p.subject,
+      fromDomain,
+      attachments
+    });
+    const linkLooksBad = links.some(
+      (l) => ["homoglyph", "lookalike", "brand-domain", "brand-subdomain", "anchor-brand-mismatch", "text-mismatch", "open-redirect-param", "ip-literal"].some((f) => l.flags.includes(f))
+    );
+    const moneyAsk = bodyFacts.hits.some((h) => ["walletAddress", "upiVpa", "upiCollect", "paymentAccountRequest"].includes(h.key));
+    for (const h of bodyFacts.hits) {
+      let w = WEIGHTS[h.key] ?? 4;
+      let note = "";
+      if (h.key === "loginLure") {
+        if (!links.length) continue;
+        if (allPass && !linkLooksBad) {
+          w = 2;
+          note = " Counted low: the sender authenticated as its own domain and no link in the message looks wrong.";
+        }
+      }
+      if (h.key === "qrInBody" && !moneyAsk && !bodyFacts.facts.hasPasswordField) {
+        w = 4;
+        note = " Counted low: a QR code with no payment or login request attached is ordinary in set-up and event mail.";
+      }
+      if (h.key === "upiVpa") {
+        const receipt = /\b(?:paid|payment (?:successful|received|done)|transaction|receipt|debited|credited|order)\b/i.test(bodyText) && !/\b(?:pay to|send|transfer|collect|approve|accept|scan)\b/i.test(bodyText);
+        if (receipt) {
+          w = 3;
+          note = " Counted low: the message reads as a payment receipt, not a request to pay.";
+        }
+      }
+      if (h.key === "paymentAccountRequest") {
+        const changed = /\b(?:changed|updated|new (?:account|bank)|revised|instead of)\b/i.test(bodyText);
+        if (allPass && !changed) {
+          w = 4;
+          note = " Counted low: the sender authenticated as its own domain and does not claim the details changed, and an invoice carrying bank details is normal.";
+        }
+      }
+      if (["genericGreeting", "allCapsSubject", "allCapsBody", "exclamationRun"].includes(h.key)) {
+        w = w * pressureFactor;
+        if (bulk) note = " Weighted down: this is bulk mail, where capitals and exclamation marks are normal.";
+      }
+      findings.push(mkFinding({
+        id: `content-${h.key}`,
+        category: h.category,
+        title: h.title,
+        detail: h.detail + note,
+        weight: w,
+        evidence: h.evidence
+      }));
+    }
+    const transport = analyzeTransport(p);
+    for (const h of transport.hits) {
+      let w = WEIGHTS[h.key] ?? 4;
+      let note = "";
+      if (h.key === "hostingSendingIp") {
+        if (allPass) continue;
+        note = " Not counted as authenticated: the message did not pass SPF, DKIM and DMARC for the domain it claims.";
+      }
+      if (h.key === "residentialSendingIp" && allPass) {
+        w = w * 0.5;
+        note = " Counted lower: the sender authenticated as its own domain, which a small business on a home line also does.";
+      }
+      findings.push(mkFinding({
+        id: `transport-${h.key}`,
+        category: "transport",
+        title: h.title,
+        detail: h.detail + note,
+        weight: w,
+        evidence: h.evidence
+      }));
+    }
+    const reputation = matchKnownBad(
+      {
+        fromAddress: p.from?.address || "",
+        fromDomain,
+        hosts: links.map((l) => l.host),
+        ips: p.received.map((h) => h.ip).filter(Boolean),
+        subject: p.subject,
+        bodyText,
+        wallets: bodyFacts.facts.wallets,
+        upiIds: bodyFacts.facts.upiIds,
+        urls: links.map((l) => l.url)
+      },
+      opts.knownBadList || KNOWN_BAD
+    );
+    for (const h of reputation.hits) {
+      findings.push(mkFinding({
+        id: `rep-${h.key}`,
+        category: "reputation",
+        title: h.title,
+        detail: h.detail,
+        weight: WEIGHTS[h.key] ?? 20,
+        evidence: h.evidence
+      }));
+    }
+    let history = null;
+    if (opts.history && p.from?.address) {
+      history = evaluateHistory(opts.history, {
+        fromAddress: p.from.address,
+        fromDomain,
+        linkDomains: [...new Set(links.map((l) => l.registrable).filter(Boolean))],
+        pressureCount: pressureHits.length + threatHits.length,
+        moneyRequest: moneyAsk || becHits.length > 0
+      });
+      for (const h of history.hits) {
+        findings.push(mkFinding({
+          id: `history-${h.key}`,
+          category: "history",
+          title: h.title,
+          detail: h.detail,
+          weight: WEIGHTS[h.key] ?? 5,
+          evidence: h.evidence
+        }));
+      }
+    }
     if (bulk && !senderImpersonates) {
       findings.push(mkFinding({
         id: "context-bulk",
@@ -1649,7 +3422,7 @@ real:  ${l.mismatch.realHost}` }
         title: "Bulk / marketing mail",
         detail: `The message declares itself as bulk mail (${listUnsub ? "List-Unsubscribe" : "Precedence"}). Urgency wording and shorteners are damped because marketing uses both legitimately.`,
         weight: WEIGHTS.bulkSender,
-        evidence: headerEvidence(p.helpers.first("list-unsubscribe") || p.helpers.first("precedence"), "bulk marker")
+        evidence: headerEvidence2(p.helpers.first("list-unsubscribe") || p.helpers.first("precedence"), "bulk marker")
       }));
     }
     if (!authByMethod.spf && !authByMethod.dkim && !authByMethod.dmarc && fromDomain && replyDomain && registrableDomain(fromDomain) !== registrableDomain(replyDomain)) {
@@ -1659,7 +3432,7 @@ real:  ${l.mismatch.realHost}` }
         title: "No authentication at all, and replies are diverted",
         detail: `The message carries no SPF, DKIM or DMARC result, and Reply-To points away from the From domain (${replyDomain}). An unauthenticated sender who also redirects replies has both the means and the motive of a forger.`,
         weight: 16,
-        evidence: headerEvidence(p.replyTo.header, `Reply-To ${replyDomain}`)
+        evidence: headerEvidence2(p.replyTo.header, `Reply-To ${replyDomain}`)
       }));
     }
     const scam = detectScams({ subject: p.subject, bodyText });
@@ -1686,7 +3459,11 @@ real:  ${l.mismatch.realHost}` }
         evidence: { kind: "text", ref: "matched lines", text: p0.hits.slice(0, 2).map((h) => `\u2022 ${h.label}: \u201C${h.quote}\u201D`).join("\n") }
       }));
     }
-    const identityContradicted = senderImpersonates || displaySpoof || asksForSecret || privateHops.length > 0 && hops.length > 1;
+    const decisiveContent = bodyFacts.hits.some(
+      (h) => ["passwordField", "formToExternalHost", "walletAddress", "upiCollect"].includes(h.key)
+    );
+    const listedIndicator = reputation.hits.length > 0;
+    const identityContradicted = senderImpersonates || displaySpoof || freeMailClaim || asksForSecret || decisiveContent || listedIndicator || linkLooksBad || privateHops.length > 0 && hops.length > 1;
     if (identityContradicted) {
       for (const f of creditFindings) {
         if (f.weight < 0) {
@@ -1718,6 +3495,11 @@ real:  ${l.mismatch.realHost}` }
       scam,
       confidence,
       score: net,
+      transport: transport.summary,
+      contentFacts: bodyFacts.facts,
+      reputation: { matched: reputation.matched, listVersion: reputation.listVersion },
+      history: history ? { isFirst: history.isFirst, keys: history.hits.map((h) => h.key) } : null,
+      signalCount: findings.filter((f) => f.weight > 0).length,
       explanation,
       scoreBreakdown: { positive, negative: -negative, net },
       likelihood: Math.round(1 / (1 + Math.exp(-(net - 32) / 12)) * 1e3) / 1e3,
@@ -1733,7 +3515,7 @@ real:  ${l.mismatch.realHost}` }
         received: p.received,
         auth: authSummary,
         bulk,
-        authHeaders: p.authResultsHeaders.map((a) => headerEvidence(a.header)),
+        authHeaders: p.authResultsHeaders.map((a) => headerEvidence2(a.header)),
         receivedSpf: p.receivedSpf.map((r) => ({ outcome: r.outcome, ip: r.ip, domain: r.domain, line: r.header.line })),
         dkimSignatures: p.dkimSignatures.map((d) => ({ domain: d.domain, selector: d.selector, line: d.header.line })),
         headerCount: p.headers.length,
@@ -1770,7 +3552,8 @@ real:  ${l.mismatch.realHost}` }
     if (good.length && verdict !== "phishing") {
       lines.push(`Mitigating signals: ${good.map((g) => g.title).join("; ")}.`);
     }
-    lines.push(`Claimed sender: ${sender}. Subject: ${subject}. ${links.length} link${links.length !== 1 ? "s" : ""} and ${attachments.length} attachment${attachments.length !== 1 ? "s" : ""} were extracted. Every statement above is backed by a cited header or artifact in the evidence chain \u2014 there is no model guessing here.`);
+    const positive = findings.filter((f) => f.weight > 0).length;
+    lines.push(`Claimed sender: ${sender}. Subject: ${subject}. ${positive} signal${positive === 1 ? "" : "s"} counted across authentication, sender identity, transport, links, attachments, wording and reputation; ${links.length} link${links.length !== 1 ? "s" : ""} and ${attachments.length} attachment${attachments.length !== 1 ? "s" : ""} extracted. Every statement above is backed by a cited header or artifact in the evidence chain \u2014 there is no model guessing here.`);
     return lines.join("\n");
   }
 

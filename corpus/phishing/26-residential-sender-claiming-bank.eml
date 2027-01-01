@@ -1,0 +1,25 @@
+Return-Path: <alerts@sbi-onlinesecure.example>
+Received: from mx.corp.example (mx.corp.example [203.0.113.8])
+	by inbox.corp.example with LMTP id 7781
+	for <victim@corp.example>; Fri, 1 Jan 2027 15:00:00 +0530
+Received: from dsl-203-0-113-210.pool.example (dsl-203-0-113-210.pool.example [203.0.113.210])
+	by mx.corp.example with ESMTPS id 7712
+	for <victim@corp.example>; Fri, 1 Jan 2027 14:59:58 +0530
+Received: from onlinesecure-pc (onlinesecure-pc [192.168.1.24])
+	by dsl-203-0-113-210.pool.example with ESMTPS id 7701
+	for <victim@corp.example>; Fri, 1 Jan 2027 14:59:57 +0530
+Authentication-Results: mx.corp.example; spf=none smtp.mailfrom=sbi-onlinesecure.example; dkim=none; dmarc=none header.from=sbi-onlinesecure.example
+From: "State Bank of India" <alerts@sbi-onlinesecure.example>
+To: victim@corp.example
+Subject: Your account will be frozen today
+Date: Fri, 1 Jan 2027 14:59:56 +0530
+Message-ID: <l66.7701@sbi-onlinesecure.example>
+MIME-Version: 1.0
+Content-Type: text/html; charset=UTF-8
+
+<html><body>
+<p>Dear Customer,</p>
+<p>Your account will be frozen today because KYC is incomplete. Update your
+Aadhaar and PAN immediately to avoid suspension.</p>
+<p><a href="https://sbi-onlinesecure.example/kyc">Update KYC</a></p>
+</body></html>

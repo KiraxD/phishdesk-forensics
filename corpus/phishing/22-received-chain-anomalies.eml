@@ -1,0 +1,23 @@
+Return-Path: <ap@vendor-remit.example>
+Received: from mx.corp.example (mx.corp.example [203.0.113.9])
+	by inbox.corp.example with LMTP id 5521
+	for <victim@corp.example>; Fri, 1 Jan 2027 11:00:00 +0530
+Received: from relay.vendor-remit.example (relay.vendor-remit.example [203.0.113.77])
+	by mx.corp.example with ESMTPS id 4410
+	for <victim@corp.example>; Fri, 1 Jan 2027 11:30:00 +0530
+Received: from dsl-203-0-113-77.pool.example (dsl-203-0-113-77.pool.example [203.0.113.77])
+	by relay.vendor-remit.example with ESMTPS id 4409
+	for <victim@corp.example>; Mon, 28 Dec 2026 04:11:00 +0530
+From: "Accounts Payable" <ap@vendor-remit.example>
+To: victim@corp.example
+Subject: Verify the remittance before release
+Date: Sat, 26 Dec 2026 03:00:00 +0530
+Message-ID: <h12.4410@vendor-remit.example>
+MIME-Version: 1.0
+Content-Type: text/html; charset=UTF-8
+
+<html><body>
+<p>Please verify the remittance details before we release payment. Immediate
+action is required today, and failure to respond will delay the run.</p>
+<p><a href="https://vendor-remit.example/verify">Verify remittance</a></p>
+</body></html>

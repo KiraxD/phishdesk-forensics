@@ -1,0 +1,25 @@
+Return-Path: <refund@upi-refund-desk.example>
+Received: from upi-refund-desk.example (upi-refund-desk.example [192.0.2.31])
+	by mx.corp.example (Postfix) with ESMTPS id 6D41
+	for <victim@corp.example>; Thu, 31 Dec 2026 12:20:05 +0530
+Received: from srv1.upi-refund-desk.example (srv1.upi-refund-desk.example [192.0.2.31])
+	by upi-refund-desk.example with ESMTPS id 1180
+	for <victim@corp.example>; Thu, 31 Dec 2026 12:20:03 +0530
+Authentication-Results: mx.corp.example; spf=fail smtp.mailfrom=upi-refund-desk.example; dkim=fail header.d=upi-refund-desk.example; dmarc=fail header.from=upi-refund-desk.example
+From: "UPI Refund Cell" <refund@upi-refund-desk.example>
+To: victim@corp.example
+Subject: Your refund of Rs 4,999 is waiting for approval
+Date: Thu, 31 Dec 2026 12:20:02 +0530
+Message-ID: <c55.1180@upi-refund-desk.example>
+MIME-Version: 1.0
+Content-Type: text/html; charset=UTF-8
+
+<html><body>
+<p>Dear Customer,</p>
+<p>A refund of Rs 4,999 against transaction 4412998 is pending release.
+Scan the QR code below in your UPI app and approve the collect request to
+receive the amount in your account.</p>
+<p><img src="https://upi-refund-desk.example/qr/refund-4412998.png" alt="QR code"></p>
+<p>Refund desk UPI ID: refund.helpdesk@ybl</p>
+<p>The request expires in 6 hours. Enter your UPI PIN only after the amount is shown.</p>
+</body></html>

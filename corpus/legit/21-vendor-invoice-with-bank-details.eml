@@ -1,0 +1,23 @@
+Return-Path: <accounts@walnutfolks.example>
+Received: from mail.walnutfolks.example (mail.walnutfolks.example [198.51.100.88])
+	by mx.corp.example (Postfix) with ESMTPS id 6F31
+	for <victim@corp.example>; Fri, 1 Jan 2027 14:00:00 +0530
+Received: from out.walnutfolks.example (out.walnutfolks.example [198.51.100.88])
+	by mail.walnutfolks.example with ESMTPS id 3312
+	for <victim@corp.example>; Fri, 1 Jan 2027 13:59:59 +0530
+Authentication-Results: mx.corp.example; spf=pass smtp.mailfrom=walnutfolks.example; dkim=pass header.d=walnutfolks.example; dmarc=pass header.from=walnutfolks.example
+From: "Walnut Folks Accounts" <accounts@walnutfolks.example>
+To: victim@corp.example
+Subject: Invoice 2027-0042 for the December retainer
+Date: Fri, 1 Jan 2027 13:59:58 +0530
+Message-ID: <q55.3312@walnutfolks.example>
+MIME-Version: 1.0
+Content-Type: text/html; charset=UTF-8
+
+<html><body>
+<p>Hi Reshob,</p>
+<p>Invoice 2027-0042 for the December retainer is attached. Payment terms are 15
+days from the invoice date.</p>
+<p>Bank details are on the invoice: A/c 50100234567890, IFSC HDFC0001234,
+beneficiary Walnut Folks Pvt Ltd. These are unchanged from last quarter.</p>
+</body></html>

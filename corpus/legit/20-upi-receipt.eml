@@ -1,0 +1,22 @@
+Return-Path: <no-reply@swiggy.example>
+Received: from mail.swiggy.example (mail.swiggy.example [198.51.100.71])
+	by mx.corp.example (Postfix) with ESMTPS id 5E13
+	for <victim@corp.example>; Fri, 1 Jan 2027 13:20:00 +0530
+Received: from out.swiggy.example (out.swiggy.example [198.51.100.71])
+	by mail.swiggy.example with ESMTPS id 8871
+	for <victim@corp.example>; Fri, 1 Jan 2027 13:19:59 +0530
+Authentication-Results: mx.corp.example; spf=pass smtp.mailfrom=swiggy.example; dkim=pass header.d=swiggy.example; dmarc=pass header.from=swiggy.example
+From: "Swiggy" <no-reply@swiggy.example>
+To: victim@corp.example
+Subject: Payment successful for order 2298144
+Date: Fri, 1 Jan 2027 13:19:58 +0530
+Message-ID: <p44.8871@swiggy.example>
+MIME-Version: 1.0
+Content-Type: text/html; charset=UTF-8
+
+<html><body>
+<p>Hi Reshob,</p>
+<p>Your payment of INR 349 for order 2298144 was successful. It was paid to
+swiggy@ybl from your UPI account.</p>
+<p>This is a receipt. No action is needed.</p>
+</body></html>

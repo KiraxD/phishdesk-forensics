@@ -210,6 +210,116 @@
       "expected": "phishing",
       "note": "scam: should be caught and categorised",
       "category": "suspension"
+    },
+    {
+      "file": "phishing/15-password-form-in-mail.eml",
+      "expected": "phishing",
+      "note": "new signal: should be caught"
+    },
+    {
+      "file": "phishing/16-brand-subdomain-link.eml",
+      "expected": "phishing",
+      "note": "new signal: should be caught"
+    },
+    {
+      "file": "phishing/17-free-mail-ceo-payment.eml",
+      "expected": "phishing",
+      "note": "new signal: should be caught"
+    },
+    {
+      "file": "phishing/18-upi-collect-qr.eml",
+      "expected": "phishing",
+      "note": "new signal: should be caught"
+    },
+    {
+      "file": "phishing/19-wallet-crypto-invoice.eml",
+      "expected": "phishing",
+      "note": "new signal: should be caught"
+    },
+    {
+      "file": "phishing/20-macro-document-attachment.eml",
+      "expected": "phishing",
+      "note": "new signal: should be caught"
+    },
+    {
+      "file": "phishing/21-risky-tld-callback.eml",
+      "expected": "phishing",
+      "note": "new signal: should be caught"
+    },
+    {
+      "file": "phishing/22-received-chain-anomalies.eml",
+      "expected": "phishing",
+      "note": "new signal: should be caught"
+    },
+    {
+      "file": "phishing/23-mixed-script-brand.eml",
+      "expected": "phishing",
+      "note": "new signal: should be caught"
+    },
+    {
+      "file": "phishing/24-open-redirect-anchor.eml",
+      "expected": "phishing",
+      "note": "new signal: should be caught"
+    },
+    {
+      "file": "phishing/25-known-indicator-match.eml",
+      "expected": "phishing",
+      "note": "new signal: should be caught"
+    },
+    {
+      "file": "phishing/26-residential-sender-claiming-bank.eml",
+      "expected": "phishing",
+      "note": "new signal: should be caught"
+    },
+    {
+      "file": "legit/17-brand-own-subdomain.eml",
+      "expected": "clean",
+      "note": "new signal must not fire on this"
+    },
+    {
+      "file": "legit/18-qr-two-factor-setup.eml",
+      "expected": "clean",
+      "note": "new signal must not fire on this"
+    },
+    {
+      "file": "legit/19-support-number-no-pressure.eml",
+      "expected": "clean",
+      "note": "new signal must not fire on this"
+    },
+    {
+      "file": "legit/20-upi-receipt.eml",
+      "expected": "clean",
+      "note": "new signal must not fire on this"
+    },
+    {
+      "file": "legit/21-vendor-invoice-with-bank-details.eml",
+      "expected": "clean",
+      "note": "new signal must not fire on this"
+    },
+    {
+      "file": "legit/22-internal-workspace-mail.eml",
+      "expected": "clean",
+      "note": "new signal must not fire on this"
+    },
+    {
+      "file": "legit/23-docusign-real-share.eml",
+      "expected": "clean",
+      "note": "new signal must not fire on this"
+    },
+    {
+      "file": "legit/24-marketing-shouting.eml",
+      "expected": "clean",
+      "note": "new signal must not fire on this"
+    },
+    {
+      "file": "phishing/27-encoded-obfuscated-body.eml",
+      "expected": "phishing",
+      "note": "new signal: should be caught"
+    },
+    {
+      "file": "phishing/28-chat-app-callback.eml",
+      "expected": "phishing",
+      "note": "new signal: should be caught"
     }
   ]
 }

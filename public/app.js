@@ -7,6 +7,8 @@
 // layout details — all logic, data, and markup are shared.
 
 import { analyze } from "/core/analyzer.js";
+import { parseEmail } from "/core/parser.js";
+import { updateRecord, senderKey } from "/core/history.js";
 import { narrate } from "/core/summary.js";
 import { SAMPLES, getSample } from "/core/samples.js";
 import { buildIOCs, iocsToCsv } from "/core/ioc.js";
@@ -29,6 +31,24 @@ function historySave(rep) {
   try { localStorage.setItem(HISTORY_KEY, JSON.stringify(all.slice(0, HISTORY_MAX))); } catch {}
 }
 function historyGet(id) { return historyList().find((r) => r.id === id) || null; }
+
+// ---------- sender history (this device only) ----------
+// Keyed by From address, holding counts and a pressure average — never message
+// text. It is what lets a third message from a known sender be compared with the
+// first two; nothing here leaves the browser.
+const SENDER_KEY = "pfd:senders";
+const SENDER_MAX = 200;
+function senderStore() {
+  try { return JSON.parse(localStorage.getItem(SENDER_KEY) || "{}"); } catch { return {}; }
+}
+function senderSave(map) {
+  try { localStorage.setItem(SENDER_KEY, JSON.stringify(map)); } catch {}
+}
+function senderGet(address) {
+  const key = senderKey(address);
+  if (!key) return null;
+  return senderStore()[key] || null;
+}
 function newLocalId() {
   return (crypto.randomUUID && crypto.randomUUID()) || `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -179,8 +199,45 @@ async function render() {
 
 function analyzeLocal(raw) {
   // Runs entirely in this page: no request, no upload.
-  const result = analyze(raw, {});
+  // The From address has to be read before the analysis so the sender's own
+  // history can go in as evidence; parsing twice is cheap and keeps the engine's
+  // signature honest (it never reads storage itself).
+  let prior = null;
+  let parsed = null;
+  try {
+    parsed = parseEmail(raw);
+    prior = senderGet(parsed.from?.address);
+  } catch { /* a message that will not parse still gets analysed below */ }
+
+  const result = analyze(raw, {}, prior ? { history: prior } : {});
   result.summary = narrate(result);
+
+  // Fold this message into the sender's record for next time.
+  try {
+    const key = senderKey(parsed?.from?.address);
+    if (key) {
+      const store = senderStore();
+      const linkDomains = [...new Set((result.links || []).map((l) => l.registrable).filter(Boolean))];
+      const moneyRequest = (result.findings || []).some((f) =>
+        ["content-walletAddress", "content-upiVpa", "content-upiCollect", "content-paymentAccountRequest", "content-bec"].includes(f.id)
+      );
+      store[key] = updateRecord(store[key] || prior, {
+        fromAddress: parsed?.from?.address,
+        fromDomain: parsed?.from?.domain,
+        linkDomains,
+        pressureCount: (result.pressureHits || []).length,
+        moneyRequest,
+        verdict: result.verdict,
+      });
+      const keys = Object.keys(store);
+      if (keys.length > SENDER_MAX) {
+        keys.sort((a, b) => (store[a].lastSeen || 0) - (store[b].lastSeen || 0));
+        for (const k of keys.slice(0, keys.length - SENDER_MAX)) delete store[k];
+      }
+      senderSave(store);
+    }
+  } catch { /* history is a bonus; never fail a scan over it */ }
+
   return result;
 }
 
@@ -277,6 +334,45 @@ function summaryCard(res) {
     <div class="sec-row"><h2 class="sec">Three-line verdict</h2><span class="sec-count">${byModel ? "model-written" : "evidence narrator"}</span></div>
     <ol class="sum-lines">${s.lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ol>
     <p class="subnote">${provenance}</p>
+  </div>`;
+}
+
+// What the new checks found outside the finding list: how the message travelled,
+// what it carried, and what this device remembers about the sender. Rendered only
+// when there is something to say, so a clean message stays short.
+function signalsCard(res) {
+  const t = res.transport || null;
+  const facts = res.contentFacts || {};
+  const rep = res.reputation || null;
+  const hist = res.history || null;
+
+  const rows = [];
+  if (t && t.hopCount) {
+    const bits = [`${t.hopCount} hop${t.hopCount === 1 ? "" : "s"}`];
+    if (t.spanMinutes != null) bits.push(`${Math.abs(t.spanMinutes)} min end to end`);
+    if (t.entryClass && t.entryClass !== "unknown") bits.push(`entered from a ${t.entryClass} address`);
+    if (t.entryIp) bits.push(t.entryIp);
+    rows.push(["Transport", bits.join(" · ")]);
+  }
+  const factBits = [];
+  if (facts.hasPasswordField) factBits.push("password field");
+  if (facts.hasQr) factBits.push("QR code");
+  if ((facts.wallets || []).length) factBits.push(`${facts.wallets.length} wallet address${facts.wallets.length === 1 ? "" : "es"}`);
+  if ((facts.upiIds || []).length) factBits.push(`${facts.upiIds.length} UPI ID${facts.upiIds.length === 1 ? "" : "s"}`);
+  if ((facts.phones || []).length) factBits.push(`${facts.phones.length} phone number${facts.phones.length === 1 ? "" : "s"}`);
+  if (factBits.length) rows.push(["In the message", factBits.join(" · ")]);
+  if (rep && rep.listVersion) {
+    const hits = Object.values(rep.matched || {}).flat().length;
+    rows.push(["Indicator list", hits ? `${hits} match${hits === 1 ? "" : "es"} (list ${rep.listVersion})` : `no match (list ${rep.listVersion})`]);
+  }
+  if (hist) {
+    rows.push(["Sender history", hist.isFirst ? "first message from this sender on this device" : `seen before (${(hist.keys || []).length} history signal${(hist.keys || []).length === 1 ? "" : "s"})`]);
+  }
+  if (!rows.length) return "";
+
+  return `<div class="card">
+    <div class="sec-row"><h2 class="sec">What else was checked</h2><span class="sec-count">${res.signalCount ?? ""} signals</span></div>
+    <div class="dl">${rows.map(([k, v]) => `<div class="dl-row"><div class="dl-k">${esc(k)}</div><div class="dl-v">${esc(v)}</div></div>`).join("")}</div>
   </div>`;
 }
 
@@ -517,6 +613,7 @@ function renderVerdict() {
     <div class="card">${heroBlock(res)}</div>
     ${scamCard(res)}
     ${summaryCard(res)}
+    ${signalsCard(res)}
     <div class="card">
       <h2 class="sec" style="margin-bottom:12px">What this means</h2>
       <div class="prose">${mdToHtml(res.explanation)}</div>

@@ -1,44 +1,26 @@
-// lib/links.js
+// core/links.js
 // Extract URLs from a message body (plain text + HTML), extract anchor text so
 // we can detect text/destination mismatch, and classify each host.
 // No network here — pure parsing/heuristics.
 
 import { defang, defangHost } from "./defang.js";
 import { detectHomoglyph, punycodeToUnicode } from "./homoglyph.js";
+import { BRANDS, isBrandDomain, brandForHost, brandsInText, brandTokens } from "./brands.js";
 
 const SHORTENERS = new Set([
   "bit.ly", "tinyurl.com", "goo.gl", "t.co", "ow.ly", "buff.ly", "is.gd",
   "rebrand.ly", "cutt.ly", "rb.gy", "shorturl.at", "bl.ink", "tiny.cc",
   "s.id", "lnkd.in", "trib.al", "mcusercontent.com", "clck.ru", "v.gd",
+  "short.gy", "shorte.st", "adf.ly", "bit.do", "soo.gd", "t.ly", "tiny.one",
+  "urlz.fr", "x.co", "q.gs", "u.to", "vzturl.com", "trib.al",
 ]);
 
-// Well-known brand domains used for lookalike detection. Compared against a
-// *normalised* form of the candidate host's registrable label.
-const BRANDS = [
-  { brand: "paypal", domain: "paypal.com" },
-  { brand: "microsoft", domain: "microsoft.com" },
-  { brand: "office365", domain: "office.com" },
-  { brand: "outlook", domain: "outlook.com" },
-  { brand: "apple", domain: "apple.com" },
-  { brand: "icloud", domain: "icloud.com" },
-  { brand: "amazon", domain: "amazon.com" },
-  { brand: "google", domain: "google.com" },
-  { brand: "netflix", domain: "netflix.com" },
-  { brand: "facebook", domain: "facebook.com" },
-  { brand: "instagram", domain: "instagram.com" },
-  { brand: "linkedin", domain: "linkedin.com" },
-  { brand: "chase", domain: "chase.com" },
-  { brand: "wellsfargo", domain: "wellsfargo.com" },
-  { brand: "bankofamerica", domain: "bankofamerica.com" },
-  { brand: "dhl", domain: "dhl.com" },
-  { brand: "fedex", domain: "fedex.com" },
-  { brand: "ups", domain: "ups.com" },
-  { brand: "usps", domain: "usps.com" },
-  { brand: "dropbox", domain: "dropbox.com" },
-  { brand: "docusign", domain: "docusign.com" },
-  { brand: "coinbase", domain: "coinbase.com" },
-  { brand: "binance", domain: "binance.com" },
-  { brand: "whatsapp", domain: "whatsapp.com" },
+// Query parameters that carry a destination. When one of these holds a URL, the
+// link is a redirector: the host you see is not the site you land on.
+const REDIRECT_PARAMS = [
+  "url", "u", "redirect", "redirect_uri", "redirect_url", "return", "returnurl",
+  "return_url", "next", "continue", "target", "dest", "destination", "link",
+  "goto", "out", "r", "to", "forward", "callback", "ref_url", "redirectto",
 ];
 
 /**
@@ -63,7 +45,13 @@ export function registrableDomain(host) {
   const labels = host.toLowerCase().split(".");
   if (labels.length <= 2) return host.toLowerCase();
   // crude eTLD handling for common 2-level public suffixes
-  const twoLevel = new Set(["co.uk", "com.au", "co.jp", "co.nz", "com.br", "co.in", "org.uk", "gov.uk"]);
+  const twoLevel = new Set([
+    "co.uk", "com.au", "co.jp", "co.nz", "com.br", "co.in", "org.uk", "gov.uk",
+    "co.za", "com.sg", "com.my", "co.id", "com.mx", "co.kr", "com.tr", "gov.in",
+    "ac.in", "net.in", "org.in", "firm.in", "gen.in", "ind.in", "co.il", "com.cn",
+    "com.hk", "com.tw", "com.ar", "com.co", "com.pe", "com.ng", "com.pk", "com.bd",
+    "com.np", "com.lk", "co.ke", "co.th", "com.ph", "com.vn", "com.sa", "com.eg",
+  ]);
   const last2 = labels.slice(-2).join(".");
   if (twoLevel.has(last2) && labels.length >= 3) return labels.slice(-3).join(".");
   return last2;
@@ -80,12 +68,35 @@ export function isPunycode(host) {
   return /(^|\.)xn--/i.test(host);
 }
 
+/** Pull a URL out of a query parameter value, if there is one. */
+export function embeddedUrl(url) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  for (const [k, v] of parsed.searchParams) {
+    if (!REDIRECT_PARAMS.includes(k.toLowerCase())) continue;
+    const value = String(v || "").trim();
+    if (!/^(?:https?:)?\/\/|^[a-z0-9-]+(?:\.[a-z0-9-]+)+\//i.test(value)) continue;
+    const absolute = value.startsWith("//") ? `https:${value}` : value.startsWith("http") ? value : `https://${value}`;
+    try {
+      const inner = new URL(absolute);
+      return { param: k, url: absolute, host: inner.hostname.toLowerCase() };
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
 /**
  * Classify a single host against brand lookalikes and structural flags.
  * Returns { host, registrable, flags:[], lookalike:{brand,domain}|null }
  */
 export function classifyHost(host) {
-  host = (host || "").toLowerCase().replace(/^\[|\]$/g, "");
+  host = (host || "").toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
   const flags = [];
   const ipLit = isIpLiteral(host);
   // For IP literals the "registrable domain" is the literal itself, so RDAP
@@ -96,13 +107,17 @@ export function classifyHost(host) {
   if (isPunycode(host)) flags.push("punycode");
   if (SHORTENERS.has(reg) || SHORTENERS.has(host)) flags.push("shortener");
 
-  // Lookalike detection. Tokenise every label of the host on hyphens so that
-  // "paypa1-secure" yields ["paypa1","secure"], then normalise each token
-  // (digit/letter + rn→m substitution). A token that normalises exactly to a
-  // brand, on a host that is NOT that brand's real domain, is a lookalike.
   let lookalike = null;
   let homoglyph = null;
-  if (!flags.includes("ip-literal") && reg) {
+  let brandSubdomain = null;
+
+  if (!ipLit && reg) {
+    // The host is (or is under) a brand's own domain: nothing to accuse it of.
+    const owner = brandForHost(host);
+    if (owner) {
+      return { host, registrable: reg, flags, lookalike: null, homoglyph: null, shownHost: punycodeToUnicode(host), owner };
+    }
+
     // Homoglyph first: a Cyrillic/Greek rendering of a brand is stronger
     // evidence than the digit-swap check below, and it subsumes it.
     homoglyph = detectHomoglyph(host, BRANDS);
@@ -111,44 +126,73 @@ export function classifyHost(host) {
       lookalike = { brand: homoglyph.brand, domain: homoglyph.domain, matchedLabel: homoglyph.shown };
     }
   }
-  // A host that carries a brand's exact name but is not that brand's domain
-  // (dhl-parcel-notice.example, billing-netflix-account.example). This is the
-  // cheapest impersonation and the lookalike check above deliberately skips it
-  // because the token is spelled correctly.
-  if (!lookalike && !flags.includes("ip-literal") && reg) {
-    const brandTokens = host.split(".").flatMap((l) => l.split("-")).filter(Boolean);
+
+  const labels = host.split(".").filter(Boolean);
+  const regLabel = labels.length >= 2 ? labels[labels.length - 2] : labels[0] || "";
+  const subLabels = labels.slice(0, Math.max(0, labels.length - 2));
+
+  // A brand used as a *subdomain* of somebody else's domain:
+  // paypal.com.account-check.example. The registrable domain belongs to the
+  // attacker; the brand is decoration in front of it.
+  if (!ipLit && !lookalike && subLabels.length) {
     for (const b of BRANDS) {
-      if (reg === b.domain || host === b.domain || host.endsWith("." + b.domain)) continue;
-      const regLabel = reg.split(".")[0];
-      if (brandTokens.includes(b.brand) && regLabel !== b.brand) {
-        flags.push("brand-domain");
-        lookalike = null;
-        homoglyph = null;
+      if (isBrandDomain(host, b)) continue;
+      // A subdomain under the brand's own name (accounts.google.example) is the
+      // brand's own naming, not somebody else's domain wearing the brand.
+      if (regLabel === b.brand) continue;
+      const subTokens = subLabels.flatMap((l) => l.split("-"));
+      if (brandTokens(b).some((tok) => subTokens.includes(tok))) {
+        flags.push("brand-subdomain");
+        brandSubdomain = { brand: b.brand, name: b.name, domain: b.domains[0], registrable: reg };
         break;
       }
     }
   }
 
-  if (!lookalike && !flags.includes("ip-literal") && !flags.includes("brand-domain") && reg) {
-    const primaryLabel = reg.split(".")[0];
+  // A host that carries a brand's exact name but is not that brand's domain
+  // (dhl-parcel-notice.example, billing-netflix-account.example). This is the
+  // cheapest impersonation and the lookalike check above deliberately skips it
+  // because the token is spelled correctly.
+  if (!lookalike && !brandSubdomain && !ipLit && reg) {
+    const hostTokens = host.split(".").flatMap((l) => l.split("-")).filter(Boolean);
+    for (const b of BRANDS) {
+      if (isBrandDomain(host, b)) continue;
+      const names = brandTokens(b);
+      if (names.includes(regLabel)) continue; // the registrable label is the brand's own name
+      if (names.some((tok) => hostTokens.includes(tok))) {
+        flags.push("brand-domain");
+        break;
+      }
+    }
+  }
+
+  if (!lookalike && !flags.includes("ip-literal") && !flags.includes("brand-domain") && !brandSubdomain && reg) {
     const tokens = host
       .split(".")
       .flatMap((l) => l.split("-"))
       .filter(Boolean);
     const normTokens = tokens.map(normaliseLabel).filter(Boolean);
     for (const b of BRANDS) {
-      if (reg === b.domain || host === b.domain || host.endsWith("." + b.domain)) continue; // genuine brand domain
+      if (isBrandDomain(host, b)) continue; // genuine brand domain
       const brandNorm = normaliseLabel(b.brand);
       const matchIdx = normTokens.indexOf(brandNorm);
       if (matchIdx >= 0 && tokens[matchIdx] !== b.brand) {
-        lookalike = { brand: b.brand, domain: b.domain, matchedLabel: tokens[matchIdx] };
+        lookalike = { brand: b.brand, domain: b.domains[0], matchedLabel: tokens[matchIdx] };
         flags.push("lookalike");
         break;
       }
     }
   }
 
-  return { host, registrable: reg, flags, lookalike, homoglyph, shownHost: punycodeToUnicode(host) };
+  return {
+    host,
+    registrable: reg,
+    flags,
+    lookalike,
+    homoglyph,
+    brandSubdomain,
+    shownHost: punycodeToUnicode(host),
+  };
 }
 
 /** Extract URLs from a plain-text blob. */
@@ -214,6 +258,24 @@ function textDestMismatch(link) {
 }
 
 /**
+ * Anchor text that names a brand, on a link that goes somewhere else.
+ * "Click here to review your PayPal case" -> href on an unrelated domain. The
+ * link is not the brand's, whatever the words in front of it say.
+ */
+function anchorBrandMismatch(link) {
+  if (link.source !== "html") return null;
+  const t = String(link.text || "").trim();
+  if (!t || t.length > 120) return null;
+  const brands = brandsInText(t);
+  if (!brands.length) return null;
+  const realHost = hostOf(link.url);
+  if (!realHost) return null;
+  const owners = brands.filter((b) => isBrandDomain(realHost, b));
+  if (owners.length) return null; // the link does go to that brand
+  return { brands: brands.map((b) => b.name), realHost };
+}
+
+/**
  * Extract and classify all links from a body. Detects whether body is HTML.
  * Returns an array of link objects.
  */
@@ -232,7 +294,11 @@ export function extractLinks(body) {
     const host = hostOf(l.url);
     const cls = classifyHost(host);
     const mismatch = textDestMismatch(l);
+    const anchorBrand = anchorBrandMismatch(l);
+    const embedded = embeddedUrl(l.url);
     if (mismatch) cls.flags.push("text-mismatch");
+    if (anchorBrand) cls.flags.push("anchor-brand-mismatch");
+    if (embedded) cls.flags.push("open-redirect-param");
     links.push({
       url: l.url,
       text: l.text,
@@ -242,15 +308,18 @@ export function extractLinks(body) {
       flags: cls.flags,
       lookalike: cls.lookalike,
       homoglyph: cls.homoglyph,
+      brandSubdomain: cls.brandSubdomain || null,
+      mismatch,
+      anchorBrand,
+      embedded,
       shownHost: cls.shownHost,
       defanged: defang(l.url),
       defangedHost: defangHost(host),
-      mismatch,
     });
   }
   return links;
 }
 
-export { SHORTENERS, BRANDS };
+export { SHORTENERS, BRANDS, REDIRECT_PARAMS };
 // Re-exported so callers keep one import site for host rendering.
 export { punycodeToUnicode };

@@ -1,0 +1,22 @@
+Return-Path: <notice@amaz0n-support.example>
+Received: from amaz0n-support.example (amaz0n-support.example [198.51.100.160])
+	by mx.corp.example (Postfix) with ESMTPS id 2A61
+	for <victim@corp.example>; Fri, 1 Jan 2027 12:00:11 +0530
+Received: from out.amaz0n-support.example (out.amaz0n-support.example [198.51.100.160])
+	by amaz0n-support.example with ESMTPS id 3390
+	for <victim@corp.example>; Fri, 1 Jan 2027 12:00:10 +0530
+Authentication-Results: mx.corp.example; spf=none smtp.mailfrom=amaz0n-support.example; dkim=none; dmarc=none header.from=amaz0n-support.example
+From: "Аmazon Account Team" <notice@amaz0n-support.example>
+To: victim@corp.example
+Subject: Your Аmazon account is on hold
+Date: Fri, 1 Jan 2027 12:00:09 +0530
+Message-ID: <i30.3390@amaz0n-support.example>
+MIME-Version: 1.0
+Content-Type: text/html; charset=UTF-8
+
+<html><body>
+<p>Dear Customer,</p>
+<p>We could not confirm the card on your Аmazon account. Please confirm your
+card number and CVV within 24 hours or the account will be closed.</p>
+<p><a href="https://amaz0n-support.example/confirm">Confirm now</a></p>
+</body></html>

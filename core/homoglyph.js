@@ -166,8 +166,10 @@ export function detectHomoglyph(host, brands) {
     for (const token of tokens) {
       if (skeleton(token) === brandSkeleton) {
         // On the brand's own domain this is legitimate IDN, not an attack.
-        if (h === b.domain || h.endsWith("." + b.domain)) continue;
-        return { brand: b.brand, domain: b.domain, shown, skeleton: skeleton(token) };
+        const owned = [b.domain, ...(b.domains || [])].filter(Boolean);
+        if (owned.some((d) => h === d || h.endsWith("." + d))) continue;
+        const genuine = b.domain || (Array.isArray(b.domains) ? b.domains[0] : "");
+        return { brand: b.brand, domain: genuine, shown, skeleton: skeleton(token) };
       }
     }
   }

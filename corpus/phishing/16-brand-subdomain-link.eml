@@ -1,0 +1,21 @@
+Return-Path: <notice@netbanking-verify.example>
+Received: from netbanking-verify.example (netbanking-verify.example [203.0.113.19])
+	by mx.corp.example (Postfix) with ESMTPS id 5B90
+	for <victim@corp.example>; Tue, 30 Dec 2026 11:02:40 +0530
+Received: from out1.netbanking-verify.example (out1.netbanking-verify.example [203.0.113.19])
+	by netbanking-verify.example with ESMTPS id 2288
+	for <victim@corp.example>; Tue, 30 Dec 2026 11:02:39 +0530
+Authentication-Results: mx.corp.example; spf=pass smtp.mailfrom=netbanking-verify.example; dkim=pass header.d=netbanking-verify.example; dmarc=pass header.from=netbanking-verify.example
+From: "HDFC Bank" <alerts@hdfcbank-alerts.example>
+To: victim@corp.example
+Subject: Action required: confirm your net banking profile
+Date: Tue, 30 Dec 2026 11:02:38 +0530
+Message-ID: <b22.2288@netbanking-verify.example>
+MIME-Version: 1.0
+Content-Type: text/html; charset=UTF-8
+
+<html><body>
+<p>Your net banking profile needs confirmation before 31 December.</p>
+<p><a href="https://hdfcbank.com.netbanking-verify.example/login?session=8841">Confirm your profile now</a></p>
+<p>If the link does not open, copy the address from this message into your browser.</p>
+</body></html>

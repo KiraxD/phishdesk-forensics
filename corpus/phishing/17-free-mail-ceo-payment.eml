@@ -1,0 +1,20 @@
+Return-Path: <hdfcbank.accounts@gmail.example>
+Received: from smtp.gmail.example (mail-out.gmail.example [203.0.113.77])
+	by mx.corp.example (Postfix) with ESMTPS id 3F10
+	for <victim@corp.example>; Wed, 31 Dec 2026 16:40:11 +0530
+From: "HDFC Bank Accounts" <hdfcbank.accounts@gmail.example>
+To: victim@corp.example
+Subject: Revised payment instructions for the December vendor run
+Date: Wed, 31 Dec 2026 16:40:09 +0530
+Message-ID: <f10.3311@gmail.example>
+MIME-Version: 1.0
+Content-Type: text/html; charset=UTF-8
+
+<html><body>
+<p>Dear Customer,</p>
+<p>Please note that our bank details have changed with effect from today.
+Kindly transfer the outstanding vendor amount to the new account below before
+5pm today so the run is not delayed.</p>
+<p>Account number: 50100234567890<br>IFSC: HDFC0001234<br>Beneficiary: Vendor Payments Cell</p>
+<p>Do not reply on this thread; the old mailbox is no longer monitored.</p>
+</body></html>

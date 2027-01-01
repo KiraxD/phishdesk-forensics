@@ -1,0 +1,23 @@
+Return-Path: <hello@needl.example>
+Received: from mail.needl.example (mail.needl.example [198.51.100.60])
+	by mx.corp.example (Postfix) with ESMTPS id 7C02
+	for <victim@corp.example>; Fri, 1 Jan 2027 09:30:00 +0530
+Received: from app.needl.example (app.needl.example [198.51.100.60])
+	by mail.needl.example with ESMTPS id 4411
+	for <victim@corp.example>; Fri, 1 Jan 2027 09:29:59 +0530
+Authentication-Results: mx.corp.example; spf=pass smtp.mailfrom=needl.example; dkim=pass header.d=needl.example; dmarc=pass header.from=needl.example
+From: "Needl" <hello@needl.example>
+To: victim@corp.example
+Subject: Finish setting up two-factor authentication
+Date: Fri, 1 Jan 2027 09:29:58 +0530
+Message-ID: <n22.4411@needl.example>
+MIME-Version: 1.0
+Content-Type: text/html; charset=UTF-8
+
+<html><body>
+<p>Hi Reshob,</p>
+<p>You turned on two-factor authentication. To finish, scan this QR code in your
+authenticator app and enter the six-digit code it shows.</p>
+<p><img src="https://app.needl.example/2fa/qr.png" alt="QR code for authenticator app"></p>
+<p>If you did not turn this on, reply to this email and we will switch it off.</p>
+</body></html>

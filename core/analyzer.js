@@ -23,6 +23,12 @@ import { extractLinks, registrableDomain, classifyHost } from "./links.js";
 import { extractAttachments } from "./attachments.js";
 import { buildAuthSummary } from "./auth.js";
 import { detectScams } from "./scams.js";
+import { BRANDS, brandsInText, isFreeMail, freeMailProvider, isBrandDomain } from "./brands.js";
+import { isRiskyTld, tldOf, hostShape } from "./netrep.js";
+import { analyzeTransport } from "./transport.js";
+import { analyzeContent } from "./content.js";
+import { matchKnownBad, KNOWN_BAD } from "./knownbad.js";
+import { evaluateHistory } from "./history.js";
 
 // ---- language patterns ----
 
@@ -73,6 +79,19 @@ const BEC_PATTERNS = [
   { re: /\bkeep this (?:between us|confidential)\b/i, label: "secrecy request" },
 ];
 
+// Threat wording, kept apart from urgency because it does something different:
+// urgency asks you to hurry, a threat tells you what you lose if you do not.
+const THREAT_PATTERNS = [
+  { re: /\baccount will be (?:closed|terminated|frozen|suspended|blocked|deactivated)\b/i, label: "account will be closed" },
+  { re: /\b(?:legal action|prosecut|law ?suit|lawsuit|court proceedings)\b/i, label: "legal action threatened" },
+  { re: /\b(?:permanently|irreversibly) (?:deleted|blocked|disabled|closed)\b/i, label: "permanent loss threatened" },
+  { re: /\b(?:lose|losing) (?:access|your account|all your)\b/i, label: "loss of access threatened" },
+  { re: /\b(?:fine|penalty|late fee|surcharge) (?:of|will be|applicable|applied)\b/i, label: "financial penalty threatened" },
+  { re: /\b(?:failure to (?:comply|act|respond|verify))\b/i, label: "failure-to-comply threat" },
+  { re: /\b(?:your (?:account|data|files) (?:has|have) been (?:flagged|marked|reported))\b/i, label: "account flagged" },
+  { re: /\b(?:will be (?:shared|reported|forwarded) to (?:the )?(?:police|authorities|credit bureau))\b/i, label: "report threat" },
+];
+
 // ---- weight table (single source of truth, shown in the UI) ----
 export const WEIGHTS = {
   // authentication
@@ -89,6 +108,7 @@ export const WEIGHTS = {
   senderBrandImpersonation: 30,
   dkimDomainMismatch: 10,
   messageIdDomainMismatch: 4,
+  freeMailBrandClaim: 14,
   // links
   lookalikeLink: 26,
   brandDomainLink: 22,
@@ -100,6 +120,14 @@ export const WEIGHTS = {
   freshDomain7: 24,
   freshDomain30: 14,
   freshDomain90: 7,
+  brandSubdomain: 28,
+  anchorBrandMismatch: 18,
+  riskyTld: 6,
+  openRedirectParam: 12,
+  redirectChainLong: 6,
+  senderDomainFresh: 22,
+  senderDomainShape: 6,
+  senderRiskyTld: 8,
   // attachments
   executableAttachment: 28,
   doubleExtensionAttachment: 32,
@@ -115,9 +143,53 @@ export const WEIGHTS = {
   becRequest: 22,
   obfuscatedBody: 9,
   hiddenText: 8,
+  threatPerHit: 5,
+  threatCap: 14,
+  passwordField: 26,
+  formToExternalHost: 16,
+  loginLure: 8,
+  walletAddress: 20,
+  paymentAccountRequest: 14,
+  upiVpa: 12,
+  upiCollect: 16,
+  macroPrompt: 10,
+  callbackPressure: 7,
+  chatAppCallback: 8,
+  qrInBody: 7,
+  oddCharset: 4,
+  base64Body: 6,
+  entityFlood: 7,
+  mixedScriptBody: 18,
+  genericGreeting: 4,
+  allCapsSubject: 3,
+  allCapsBody: 3,
+  exclamationRun: 3,
+  brandCasingAnomaly: 6,
+  spacedLetters: 4,
   // transport
   privateHop: 7,
   receivedFromMismatch: 5,
+  receivedSingleHop: 4,
+  receivedTimeGap: 8,
+  receivedDateInversion: 12,
+  dateHeaderSkew: 7,
+  internalRelayName: 7,
+  hostingSendingIp: 4,
+  residentialSendingIp: 9,
+  // bundled indicator list
+  knownBadDomain: 45,
+  knownBadIp: 40,
+  knownBadWallet: 40,
+  knownBadUpi: 40,
+  knownBadSender: 40,
+  knownBadSubject: 14,
+  knownBadPath: 12,
+  // sender history held on this device
+  firstContact: 2,
+  senderDomainChanged: 18,
+  toneShift: 8,
+  firstMoneyRequest: 10,
+  newLinkDomain: 9,
   // reassuring (negative) — only applied when the identity is not impersonated
   spfPass: -6,
   dkimPass: -6,
@@ -352,30 +424,37 @@ export function analyze(raw, enrich = {}, opts = {}) {
   }
 
   let displaySpoof = false;
+  let freeMailClaim = false;
   if (p.from?.display) {
-    const disp = p.from.display.toLowerCase();
-    const brandHit = [
-      "paypal", "microsoft", "apple", "amazon", "google", "netflix", "facebook",
-      "instagram", "linkedin", "chase", "wells fargo", "bank of america", "dhl",
-      "fedex", "ups", "usps", "dropbox", "docusign", "coinbase", "binance",
-      "office 365", "microsoft 365", "outlook", "icloud", "it support", "it helpdesk",
-      "help desk", "security team", "support team", "hdfc", "icici", "sbi", "axis bank",
-    ].find((b) => disp.includes(b));
-    if (brandHit && fromDomain) {
-      const brandToken = brandHit.replace(/\s+/g, "");
-      const aligned = registrableDomain(fromDomain).startsWith(brandToken) || fromDomain.includes(`${brandToken}.`);
-      if (!aligned) {
+    const disp = p.from.display;
+    const dispLower = disp.toLowerCase();
+
+    // Which brand does the display name invoke? Skip a brand the sending domain
+    // actually belongs to, and skip documentation-reserved TLDs, where no name
+    // can be registered and a brand token is a placeholder rather than a claim.
+    const invoked = brandsInText(disp).filter(
+      (b) => !(fromDomain && isBrandDomain(fromDomain, b))
+    );
+    const brand = invoked[0];
+    if (brand && fromDomain) {
+      // If the domain itself carries the brand token, the display name agrees
+      // with it. That is a brand-domain question, judged on the domain, not a
+      // display-name disagreement.
+      const domainTokens = fromDomain.split(".").flatMap((l) => l.split("-"));
+      const agrees = domainTokens.includes(brand.brand);
+      if (!agrees) {
         findings.push(mkFinding({
           id: "id-displayname-spoof", category: "identity",
-          title: `Display name claims "${p.from.display}" but domain is ${fromDomain}`,
-          detail: `The From display name invokes "${brandHit}" while the actual address domain is ${fromDomain}, which is not that organisation's domain. Display names are free text and are a primary impersonation vector.`,
+          title: `Display name claims "${brand.name}" but domain is ${fromDomain}`,
+          detail: `The From display name invokes ${brand.name} ("${disp}") while the actual address domain is ${fromDomain}, which is not a domain ${brand.name} sends from (${brand.domains.slice(0, 2).join(", ")}). Display names are free text: a client shows the name and hides the domain, which makes this the cheapest impersonation there is.`,
           weight: WEIGHTS.displayNameBrandSpoof,
-          evidence: headerEvidence(p.from.header, `display "${p.from.display}" vs domain ${fromDomain}`),
+          evidence: headerEvidence(p.from.header, `display "${disp}" vs domain ${fromDomain}`),
         }));
         displaySpoof = true;
       }
     }
-    const dispAddr = disp.match(/[^\s]+@[^\s]+/);
+
+    const dispAddr = dispLower.match(/[^\s]+@[^\s]+/);
     if (dispAddr && p.from.address && !dispAddr[0].includes(fromDomain)) {
       findings.push(mkFinding({
         id: "id-displayname-fakeaddr", category: "identity",
@@ -383,6 +462,69 @@ export function analyze(raw, enrich = {}, opts = {}) {
         detail: `The display name reads like "${dispAddr[0]}" but the real address is ${p.from.address}. Clients often show only the display name.`,
         weight: WEIGHTS.fromDisplayLooksLikeAddress,
         evidence: headerEvidence(p.from.header, "display-name shows a false address"),
+      }));
+    }
+  }
+
+  // A company does not write to its customers from a free consumer mailbox.
+  if (fromDomain && isFreeMail(fromDomain)) {
+    const provider = freeMailProvider(fromDomain);
+    const disp = p.from?.display || "";
+    const companyWords = /\b(bank|support|service|services|team|helpdesk|help desk|security|billing|accounts?|payroll|hr|recruit|recruitment|official|department|pvt|ltd|limited|inc|llc|corp|corporation|company|foundation|university|college|council|ministry|govt|government|refund|refunds|delivery|courier|logistics|verify|verification|kyc)\b/i;
+    const brands = brandsInText(disp);
+    if (brands.length || companyWords.test(disp)) {
+      findings.push(mkFinding({
+        id: "id-freemail-claim", category: "identity",
+        title: `Organisation name sent from a free mailbox (${provider?.name || fromDomain})`,
+        detail: `${disp ? `The display name "${disp}" claims` : "The message claims"} an organisation, but it was sent from ${fromDomain}, a free consumer mailbox${provider ? ` at ${provider.name}` : ""}. A bank, a courier or a support desk writes from its own domain, never from a personal mailbox, because a personal mailbox is free, disposable and unverifiable.`,
+        weight: WEIGHTS.freeMailBrandClaim,
+        evidence: headerEvidence(p.from.header, `From domain ${fromDomain} is a free mailbox provider`),
+      }));
+      freeMailClaim = true;
+    }
+  }
+
+  // Sender domain: how old is it, and what does its shape say.
+  const senderReg = fromDomain ? registrableDomain(fromDomain) : "";
+  const senderRdap = senderReg ? (rdap[senderReg] || rdap[fromDomain]) : null;
+  if (senderReg && senderRdap && typeof senderRdap.ageDays === "number" && senderRdap.ageDays >= 0 && !senderImpersonates) {
+    const age = senderRdap.ageDays;
+    if (age <= 30) {
+      findings.push(mkFinding({
+        id: "id-sender-domain-fresh", category: "identity",
+        title: `Sender domain is ${age} days old: ${senderReg}`,
+        detail: `${senderReg} was registered on ${senderRdap.created} — ${age} days before this message. A domain that new cannot have the account history, the sender reputation or the customer relationship the message claims.`,
+        weight: WEIGHTS.senderDomainFresh,
+        evidence: headerEvidence(p.from.header, `${senderReg} registered ${senderRdap.created}`),
+      }));
+    } else if (age <= 90) {
+      findings.push(mkFinding({
+        id: "id-sender-domain-recent", category: "identity",
+        title: `Sender domain is recently registered: ${senderReg} (${age} days)`,
+        detail: `${senderReg} was registered on ${senderRdap.created}, ${age} days ago. Recent registration is not proof of anything on its own, but combined with a payment or credential request it is how throwaway infrastructure looks.`,
+        weight: 10,
+        evidence: headerEvidence(p.from.header, `${senderReg} registered ${senderRdap.created}`),
+      }));
+    }
+  }
+  if (senderReg && !senderImpersonates && !isFreeMail(fromDomain)) {
+    const shape = hostShape(senderReg);
+    if (shape.length >= 2) {
+      findings.push(mkFinding({
+        id: "id-sender-domain-shape", category: "identity",
+        title: `Sender domain has a throwaway shape: ${senderReg}`,
+        detail: `The sender domain ${senderReg} shows ${shape.join("; ")}. Domains built that way are registered in bulk for short-lived campaigns; a company that has been trading for years does not need them.`,
+        weight: WEIGHTS.senderDomainShape,
+        evidence: headerEvidence(p.from.header, shape.join("; ")),
+      }));
+    }
+    if (isRiskyTld(senderReg)) {
+      findings.push(mkFinding({
+        id: "id-sender-domain-tld", category: "identity",
+        title: `Sender domain uses a high-abuse TLD (.${tldOf(senderReg)})`,
+        detail: `The sender domain ends in .${tldOf(senderReg)}, a TLD that is free or cheap to register in bulk and carries a disproportionate share of phishing. Ordinary sites use it too, so this counts as supporting evidence rather than proof.`,
+        weight: WEIGHTS.senderRiskyTld,
+        evidence: headerEvidence(p.from.header, `.${tldOf(senderReg)}`),
       }));
     }
   }
@@ -477,6 +619,15 @@ export function analyze(raw, enrich = {}, opts = {}) {
         weight: WEIGHTS.brandDomainLink,
         evidence: { kind: "url", ref: l.url, text: l.host },
       }));
+    } else if (l.brandSubdomain) {
+      const bs = l.brandSubdomain;
+      findings.push(mkFinding({
+        id: `link-brandsub-${l.host}`, category: "links",
+        title: `Brand used as a subdomain of someone else's domain: ${l.host}`,
+        detail: `The host reads as ${bs.name} but the registrable domain is ${bs.registrable}, which belongs to whoever registered it — not to ${bs.name} (${bs.domain}). Everything to the left of a domain is free text: "${bs.brand}." in front of a domain is decoration, and the domain is where the click lands.`,
+        weight: WEIGHTS.brandSubdomain,
+        evidence: { kind: "url", ref: l.url, text: `${l.host}\nregistrable domain: ${bs.registrable}`, note: `${bs.name} owns ${bs.domain}` },
+      }));
     }
     if (l.flags.includes("punycode") && !l.homoglyph) {
       findings.push(mkFinding({
@@ -513,6 +664,48 @@ export function analyze(raw, enrich = {}, opts = {}) {
         weight: WEIGHTS.textDestMismatch,
         evidence: { kind: "url", ref: l.url, text: `shown: ${l.mismatch.shownHost}\nreal:  ${l.mismatch.realHost}` },
       }));
+    }
+    if (l.anchorBrand) {
+      findings.push(mkFinding({
+        id: `link-anchorbrand-${l.host}`, category: "links",
+        title: `Link text names ${l.anchorBrand.brands.join(" / ")} but goes to ${l.anchorBrand.realHost}`,
+        detail: `The words on the link say ${l.anchorBrand.brands.join(" / ")}; the link itself goes to ${l.anchorBrand.realHost}. Anchor text is what a reader trusts and the href is what runs, and this link makes them disagree.`,
+        weight: WEIGHTS.anchorBrandMismatch,
+        evidence: { kind: "url", ref: l.url, text: `shown: ${l.text.slice(0, 90)}\nreal:  ${l.anchorBrand.realHost}` },
+      }));
+    }
+    if (isRiskyTld(l.host)) {
+      findings.push(mkFinding({
+        id: `link-tld-${l.host}`, category: "links",
+        title: `Link uses a high-abuse TLD (.${tldOf(l.host)})`,
+        detail: `The link points at a .${tldOf(l.host)} domain. These TLDs are free or cheap in bulk and carry a disproportionate share of phishing; ordinary sites use them too, so this is supporting evidence rather than proof.`,
+        weight: WEIGHTS.riskyTld,
+        evidence: { kind: "url", ref: l.url, text: l.host },
+      }));
+    }
+    if (l.embedded) {
+      findings.push(mkFinding({
+        id: `link-openredirect-${l.host}`, category: "links",
+        title: `Link hides its destination in a "${l.embedded.param}" parameter`,
+        detail: `The link points at ${l.host} but carries another address inside its "${l.embedded.param}" parameter, which resolves to ${l.embedded.host}. Whatever the visible host is, the reader lands wherever that parameter says — and the host can be a genuine site being used as a redirector.`,
+        weight: WEIGHTS.openRedirectParam,
+        evidence: { kind: "url", ref: l.url, text: `parameter ${l.embedded.param} → ${l.embedded.host}` },
+      }));
+    }
+    if (l.redirect && Array.isArray(l.redirect.chain) && l.redirect.chain.length >= 3) {
+      const hopsSeen = l.redirect.chain.map((c) => {
+        try { return new URL(c.url).hostname; } catch { return ""; }
+      }).filter(Boolean);
+      const distinct = [...new Set(hopsSeen.map((h) => registrableDomain(h)))];
+      if (distinct.length >= 2) {
+        findings.push(mkFinding({
+          id: `link-redirectchain-${l.host}`, category: "links",
+          title: `Link passes through ${l.redirect.chain.length} redirects across ${distinct.length} domains`,
+          detail: `Following the link took ${l.redirect.chain.length} hops: ${hopsSeen.slice(0, 5).join(" → ")}. Chained redirects across unrelated domains are used to wear out a link scanner and to keep the final page out of the first hop's reputation.`,
+          weight: WEIGHTS.redirectChainLong,
+          evidence: { kind: "url", ref: l.url, text: hopsSeen.slice(0, 5).join("\n→ ") },
+        }));
+      }
     }
     if (l.rdap && typeof l.rdap.ageDays === "number" && l.rdap.ageDays >= 0) {
       const age = l.rdap.ageDays;
@@ -663,6 +856,175 @@ export function analyze(raw, enrich = {}, opts = {}) {
   }
 
   // ---------------------------------------------------------------
+  // 6b. Threat wording (what the reader loses if they do not comply)
+  // ---------------------------------------------------------------
+  const threatHits = THREAT_PATTERNS.filter((pat) => pat.re.test(haystack)).map((pat) => pat.label);
+  if (threatHits.length) {
+    const w = Math.min(WEIGHTS.threatCap, threatHits.length * WEIGHTS.threatPerHit) * pressureFactor;
+    findings.push(mkFinding({
+      id: "content-threat", category: "content",
+      title: `Threat wording (${threatHits.length} cue${threatHits.length > 1 ? "s" : ""})`,
+      detail: `The message names what the reader loses by not complying: ${threatHits.map((h) => `"${h}"`).join(", ")}. A threat converts a request into an emergency, which is the point.${bulk ? " Weighted down: this is bulk mail, where some of this wording is marketing." : ""}`,
+      weight: w,
+      evidence: { kind: "text", ref: "body", text: threatHits.join(", ") },
+    }));
+  }
+
+  // ---------------------------------------------------------------
+  // 6c. Body-level signals
+  // ---------------------------------------------------------------
+  // What the message asks for (a password field, a wallet, a UPI collect, a
+  // callback) and how it is dressed up (scripts, encoding, shouting). Each
+  // detector reports a key; the weight and the context rules live here so the
+  // score can be tuned without touching a pattern.
+  const bodyFacts = analyzeContent({
+    parsed: p,
+    bodyText,
+    html: p.body,
+    subject: p.subject,
+    fromDomain,
+    attachments,
+  });
+
+  const linkLooksBad = links.some((l) =>
+    ["homoglyph", "lookalike", "brand-domain", "brand-subdomain", "anchor-brand-mismatch", "text-mismatch", "open-redirect-param", "ip-literal"].some((f) => l.flags.includes(f))
+  );
+  const moneyAsk = bodyFacts.hits.some((h) => ["walletAddress", "upiVpa", "upiCollect", "paymentAccountRequest"].includes(h.key));
+
+  for (const h of bodyFacts.hits) {
+    let w = WEIGHTS[h.key] ?? 4;
+    let note = "";
+
+    if (h.key === "loginLure") {
+      // A genuine password-reset mail also says "sign in". It is only a lure
+      // when there is a link to take, and that link or the sender is doubtful.
+      if (!links.length) continue;
+      if (allPass && !linkLooksBad) {
+        w = 2;
+        note = " Counted low: the sender authenticated as its own domain and no link in the message looks wrong.";
+      }
+    }
+    if (h.key === "qrInBody" && !moneyAsk && !bodyFacts.facts.hasPasswordField) {
+      w = 4;
+      note = " Counted low: a QR code with no payment or login request attached is ordinary in set-up and event mail.";
+    }
+    if (h.key === "upiVpa") {
+      // A receipt that names the UPI address it paid is ordinary. It is the ask
+      // for money that matters, not the address.
+      const receipt = /\b(?:paid|payment (?:successful|received|done)|transaction|receipt|debited|credited|order)\b/i.test(bodyText)
+        && !/\b(?:pay to|send|transfer|collect|approve|accept|scan)\b/i.test(bodyText);
+      if (receipt) {
+        w = 3;
+        note = " Counted low: the message reads as a payment receipt, not a request to pay.";
+      }
+    }
+    if (h.key === "paymentAccountRequest") {
+      // Legitimate invoices carry account details. The signal is that they
+      // arrive unauthenticated, or that the message says the details changed.
+      const changed = /\b(?:changed|updated|new (?:account|bank)|revised|instead of)\b/i.test(bodyText);
+      if (allPass && !changed) {
+        w = 4;
+        note = " Counted low: the sender authenticated as its own domain and does not claim the details changed, and an invoice carrying bank details is normal.";
+      }
+    }
+    if (["genericGreeting", "allCapsSubject", "allCapsBody", "exclamationRun"].includes(h.key)) {
+      w = w * pressureFactor;
+      if (bulk) note = " Weighted down: this is bulk mail, where capitals and exclamation marks are normal.";
+    }
+
+    findings.push(mkFinding({
+      id: `content-${h.key}`,
+      category: h.category,
+      title: h.title,
+      detail: h.detail + note,
+      weight: w,
+      evidence: h.evidence,
+    }));
+  }
+
+  // ---------------------------------------------------------------
+  // 6d. Transport: how the message actually travelled
+  // ---------------------------------------------------------------
+  const transport = analyzeTransport(p);
+  for (const h of transport.hits) {
+    let w = WEIGHTS[h.key] ?? 4;
+    let note = "";
+    if (h.key === "hostingSendingIp") {
+      // Every legitimate bulk sender uses a hosting range, and when SPF passes
+      // for the domain it claims, the IP is authorised. No signal, no finding.
+      if (allPass) continue;
+      note = " Not counted as authenticated: the message did not pass SPF, DKIM and DMARC for the domain it claims.";
+    }
+    if (h.key === "residentialSendingIp" && allPass) {
+      w = w * 0.5;
+      note = " Counted lower: the sender authenticated as its own domain, which a small business on a home line also does.";
+    }
+    findings.push(mkFinding({
+      id: `transport-${h.key}`,
+      category: "transport",
+      title: h.title,
+      detail: h.detail + note,
+      weight: w,
+      evidence: h.evidence,
+    }));
+  }
+
+  // ---------------------------------------------------------------
+  // 6e. Bundled indicator list
+  // ---------------------------------------------------------------
+  const reputation = matchKnownBad(
+    {
+      fromAddress: p.from?.address || "",
+      fromDomain,
+      hosts: links.map((l) => l.host),
+      ips: p.received.map((h) => h.ip).filter(Boolean),
+      subject: p.subject,
+      bodyText,
+      wallets: bodyFacts.facts.wallets,
+      upiIds: bodyFacts.facts.upiIds,
+      urls: links.map((l) => l.url),
+    },
+    opts.knownBadList || KNOWN_BAD
+  );
+  for (const h of reputation.hits) {
+    findings.push(mkFinding({
+      id: `rep-${h.key}`,
+      category: "reputation",
+      title: h.title,
+      detail: h.detail,
+      weight: WEIGHTS[h.key] ?? 20,
+      evidence: h.evidence,
+    }));
+  }
+
+  // ---------------------------------------------------------------
+  // 6f. What this device remembers about the sender
+  // ---------------------------------------------------------------
+  // Only runs when the host passed a history record in (browser, extension,
+  // Android app). Without one there is nothing to compare, and the engine says
+  // nothing rather than guessing.
+  let history = null;
+  if (opts.history && p.from?.address) {
+    history = evaluateHistory(opts.history, {
+      fromAddress: p.from.address,
+      fromDomain,
+      linkDomains: [...new Set(links.map((l) => l.registrable).filter(Boolean))],
+      pressureCount: pressureHits.length + threatHits.length,
+      moneyRequest: moneyAsk || becHits.length > 0,
+    });
+    for (const h of history.hits) {
+      findings.push(mkFinding({
+        id: `history-${h.key}`,
+        category: "history",
+        title: h.title,
+        detail: h.detail,
+        weight: WEIGHTS[h.key] ?? 5,
+        evidence: h.evidence,
+      }));
+    }
+  }
+
+  // ---------------------------------------------------------------
   // 7. Bulk sender relief
   // ---------------------------------------------------------------
   if (bulk && !senderImpersonates) {
@@ -730,8 +1092,13 @@ export function analyze(raw, enrich = {}, opts = {}) {
   // message asking for a secret, or a private hop inside a message that claims an
   // external origin. In those cases the authentication only proves the sender
   // controls *some* domain, which is not in question.
+  const decisiveContent = bodyFacts.hits.some((h) =>
+    ["passwordField", "formToExternalHost", "walletAddress", "upiCollect"].includes(h.key)
+  );
+  const listedIndicator = reputation.hits.length > 0;
   const identityContradicted =
-    senderImpersonates || displaySpoof || asksForSecret || (privateHops.length > 0 && hops.length > 1);
+    senderImpersonates || displaySpoof || freeMailClaim || asksForSecret || decisiveContent ||
+    listedIndicator || linkLooksBad || (privateHops.length > 0 && hops.length > 1);
   if (identityContradicted) {
     for (const f of creditFindings) {
       if (f.weight < 0) {
@@ -769,6 +1136,11 @@ export function analyze(raw, enrich = {}, opts = {}) {
     scam,
     confidence,
     score: net,
+    transport: transport.summary,
+    contentFacts: bodyFacts.facts,
+    reputation: { matched: reputation.matched, listVersion: reputation.listVersion },
+    history: history ? { isFirst: history.isFirst, keys: history.hits.map((h) => h.key) } : null,
+    signalCount: findings.filter((f) => f.weight > 0).length,
     explanation,
     scoreBreakdown: { positive, negative: -negative, net },
     likelihood: Math.round((1 / (1 + Math.exp(-(net - 32) / 12))) * 1000) / 1000,
@@ -819,7 +1191,8 @@ function buildExplanation({ verdict, confidence, net, findings, p, links, attach
     lines.push(`Mitigating signals: ${good.map((g) => g.title).join("; ")}.`);
   }
 
-  lines.push(`Claimed sender: ${sender}. Subject: ${subject}. ${links.length} link${links.length !== 1 ? "s" : ""} and ${attachments.length} attachment${attachments.length !== 1 ? "s" : ""} were extracted. Every statement above is backed by a cited header or artifact in the evidence chain — there is no model guessing here.`);
+  const positive = findings.filter((f) => f.weight > 0).length;
+  lines.push(`Claimed sender: ${sender}. Subject: ${subject}. ${positive} signal${positive === 1 ? "" : "s"} counted across authentication, sender identity, transport, links, attachments, wording and reputation; ${links.length} link${links.length !== 1 ? "s" : ""} and ${attachments.length} attachment${attachments.length !== 1 ? "s" : ""} extracted. Every statement above is backed by a cited header or artifact in the evidence chain — there is no model guessing here.`);
 
   return lines.join("\n");
 }

@@ -1,0 +1,21 @@
+Return-Path: <adhiraj@madebyhands.example>
+Received: from mail-sor-f41.google.example (mail-sor-f41.google.example [198.51.100.55])
+	by mx.corp.example (Postfix) with ESMTPS id 8A21
+	for <victim@corp.example>; Fri, 1 Jan 2027 15:00:00 +0530
+Received: from 209198152043 named.example (209198152043 named.example [198.51.100.55])
+	by mail-sor-f41.google.example with SMTP id x12
+	for <victim@corp.example>; Fri, 1 Jan 2027 14:59:59 +0530
+Authentication-Results: mx.corp.example; spf=pass smtp.mailfrom=madebyhands.example; dkim=pass header.d=madebyhands.example; dmarc=pass header.from=madebyhands.example
+From: "Adhiraj Jain" <adhiraj@madebyhands.example>
+To: victim@corp.example
+Subject: Notes from the Thursday sync
+Date: Fri, 1 Jan 2027 14:59:58 +0530
+Message-ID: <r66.x12@madebyhands.example>
+MIME-Version: 1.0
+Content-Type: text/html; charset=UTF-8
+
+<html><body>
+<p>Sharing the notes from Thursday: pricing page copy is done, the DPDP summary
+needs one more read, and the creator payouts go out on Monday.</p>
+<p>Nothing blocking. Reply here if I missed anything.</p>
+</body></html>

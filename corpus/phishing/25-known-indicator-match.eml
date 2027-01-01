@@ -1,0 +1,20 @@
+Return-Path: <no-reply@mail-delivery92.example>
+Received: from mail-delivery92.example (mail-delivery92.example [203.0.113.42])
+	by mx.corp.example (Postfix) with ESMTPS id 3A11
+	for <victim@corp.example>; Fri, 1 Jan 2027 14:00:00 +0530
+Received: from webmailer.paypa1-secure.example (webmailer.paypa1-secure.example [203.0.113.42])
+	by mail-delivery92.example with ESMTPS id 1102
+	for <victim@corp.example>; Fri, 1 Jan 2027 13:59:59 +0530
+Authentication-Results: mx.corp.example; spf=fail smtp.mailfrom=mail-delivery92.example; dkim=none; dmarc=fail header.from=paypa1-secure.example
+From: "PayPal Service" <no-reply@mail-delivery92.example>
+To: victim@corp.example
+Subject: Your account has been limited
+Date: Fri, 1 Jan 2027 13:59:58 +0530
+Message-ID: <k55.1102@mail-delivery92.example>
+MIME-Version: 1.0
+Content-Type: text/html; charset=UTF-8
+
+<html><body>
+<p>We noticed unusual activity. Confirm your identity to restore full access.</p>
+<p><a href="https://paypa1-secure.example/account-verify/login">Restore access</a></p>
+</body></html>

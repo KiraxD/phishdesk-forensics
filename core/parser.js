@@ -172,13 +172,33 @@ export function parseReceived(value) {
   };
 }
 
+/**
+ * Decode base64 to text in any host: Node has Buffer, the browser has atob and
+ * TextDecoder. Without this the browser shows an encoded Subject as
+ * "=?UTF-8?B?...?=", which is exactly the line a reader needs to read.
+ */
+function decodeBase64(text) {
+  const clean = String(text || "").replace(/\s+/g, "");
+  if (typeof Buffer !== "undefined") {
+    try { return Buffer.from(clean, "base64").toString("utf8"); } catch { /* fall through */ }
+  }
+  try {
+    const binary = atob(clean);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new TextDecoder("utf-8").decode(bytes);
+  } catch {
+    return String(text || "");
+  }
+}
+
 /** Decode a small set of MIME encoded-words in Subject/From for display. */
 export function decodeEncodedWords(str) {
   if (!str) return str;
   return str.replace(/=\?([^?]+)\?([bBqQ])\?([^?]*)\?=/g, (_, charset, enc, text) => {
     try {
       if (enc.toLowerCase() === "b") {
-        return Buffer.from(text, "base64").toString("utf8");
+        return decodeBase64(text);
       } else {
         const q = text.replace(/_/g, " ").replace(/=([0-9A-Fa-f]{2})/g, (_, h) =>
           String.fromCharCode(parseInt(h, 16))

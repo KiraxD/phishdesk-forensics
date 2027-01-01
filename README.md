@@ -13,6 +13,11 @@ and runs there; in the browser extension it runs in the extension's worker; in
 the Android app it runs on the phone. **Message content is never uploaded.**
 There is one engine in `core/`, and every surface runs that same code.
 
+**v1.2** broadens the signal set to 95 weighted signals across authentication,
+identity, transport, links, attachments, what the message asks for, encoding,
+formatting, a bundled indicator list and per-device sender history — see
+[`docs/SIGNALS.md`](docs/SIGNALS.md).
+
 **Live demo: <https://phishdesk-forensics.embarko.app>** — the hosted copy
 analyses in your browser, so the demo uploads nothing either.
 
@@ -29,9 +34,14 @@ $ curl -s localhost:3000/api/health
 | --- | --- |
 | **Authentication** | SPF, DKIM and DMARC from `Authentication-Results`, with `Received-SPF` and `DKIM-Signature` fallbacks, each shown as pass / fail / inconclusive / not present with a one-line explanation. |
 | **Sender identity** | Return-Path and Reply-To alignment, display-name spoofing against known brands, a sender domain that carries a brand it does not own, a display name showing a false address, DKIM signed by an unrelated domain. |
-| **Links** | Every URL in text and HTML: lookalike and homoglyph (punycode / Cyrillic-Greek) domains, brand names in foreign domains, IP literals, shorteners, anchor text that hides its destination. Resolvable links are followed through their redirects and aged by RDAP registration date. Each link is also shown **defanged** (`hxxps://paypa1[.]example/login`) with one click to copy. |
+| **Links** | Every URL in text and HTML: lookalike and homoglyph (punycode / Cyrillic-Greek) domains, a brand used as a subdomain of somebody else's domain (`hdfcbank.com.netbanking-verify.example`), brand names in foreign domains, IP literals, shorteners, anchor text that hides its destination, anchor text naming a brand the link does not go to, a destination hidden in a `?url=` parameter, high-abuse TLDs, and redirect chains across domains. Resolvable links are followed through their redirects and aged by RDAP registration date. Each link is also shown **defanged** (`hxxps://paypa1[.]example/login`) with one click to copy. |
 | **Attachments** | Executables, double extensions, macro-enabled Office files, right-to-left override tricks, and a declared content type that does not match the filename. |
-| **Transport** | Private-address hops inside a message that claims an external origin, and a first hop unrelated to the sender's domain. |
+| **Transport** | The whole Received chain read as a sequence: hop count, time between hops, timestamps that run backwards, a Date header out of step with the first relay stamp, relays named like internal hosts, and whether the message entered from a hosting range or a consumer line. |
+| **What the message asks for** | A password field or a form in the body, login lures, crypto wallet addresses, bank account + IFSC or IBAN payment instructions, UPI IDs and collect-request language, "enable macros", QR codes, phone callbacks and WhatsApp/Telegram contact. |
+| **Encoding and characters** | Mixed Latin/Cyrillic or Greek words, unusual charsets, base64-only bodies, numeric-entity floods, letters spaced out to break matching, and a brand written with lookalike characters. |
+| **Formatting tells** | Generic greetings, all-caps subjects and bodies, exclamation runs. |
+| **Reputation** | A bundled indicator list (domains, IPs, wallets, UPI IDs, senders, subject lines, URL path fragments) with a documented format you can extend with your own feed. |
+| **Sender history** | Held on the device, never uploaded: first contact, a known sender switching domain, a sudden change of tone, a first money request, a link to a domain that sender has never used. |
 | **Scam patterns** | Nine categories: fake job/internship, lottery/prize, investment and crypto, courier/delivery, bank-KYC-UPI refund, tech support, account suspension, extortion/sextortion, fake government or tax notice. The India-relevant ones (UPI/KYC, fake internships, courier/OTP) carry more weight. Each hit quotes the line that matched. |
 | **Export** | Indicators as **CSV** (ticket) or **JSON** (SIEM): domains, defanged URLs, addresses, hop IPs, attachments, Message-ID. |
 | **Browser extension** | Chrome MV3 extension that reads the message open in Gmail or Outlook web and puts the verdict banner above it, computed inside the extension — see [`extension/README.md`](extension/README.md). |
@@ -56,6 +66,15 @@ false-positive rate low:
 Thresholds: `>= 40` phishing, `>= 18` suspicious, otherwise clean. They sit
 between the highest legitimate score and the lowest malicious score on the
 corpus below.
+
+Every weight, and the finding id it produces, is listed in
+[`docs/SIGNALS.md`](docs/SIGNALS.md) — generated from the `WEIGHTS` table itself,
+so the document cannot drift from the code. The context rules that keep a
+legitimate message clean are listed there too: a hosting IP only counts when the
+sender did not authenticate, "sign in" wording only counts as a lure when there
+is a link and something about it is wrong, a UPI ID in a receipt is not a request
+for money, bank details on a genuine invoice are normal, and bulk mail is allowed
+to be urgent.
 
 The three-line summary at the top of every report is written by an evidence
 narrator from those findings. An optional language-model pass can rewrite it when
@@ -82,14 +101,25 @@ who wants to run their own instance, but the app no longer calls it.
 ## Measured accuracy
 
 ```
+$ npm run check
+# tests 56   # pass 56   # fail 0
+
 $ npm run corpus
-corpus            40 messages (24 malicious, 16 legitimate, 10 of the malicious ones labelled with a scam category)
-exact verdict     40/40  100.0%
-phishing recall   24/24  100.0%   (missed: 0)
-false positives   0/16  0.0%   (legitimate mail flagged suspicious or phishing)
+corpus            62 messages (38 malicious, 24 legitimate, 10 of the malicious ones labelled with a scam category)
+exact verdict     62/62  100.0%
+phishing recall   38/38  100.0%   (missed: 0)
+false positives   0/24  0.0%   (legitimate mail flagged suspicious or phishing)
+specificity       100.0%
 precision         100.0%
 scam category     10/10  100.0%
 ```
+
+The eight legitimate samples added in v1.2 are there to be *hard*: a bank writing
+from its own subdomain, a 2FA e-mail that says "scan this QR code", a support
+number with no pressure attached, a UPI payment receipt, a vendor invoice that
+carries account details, internal mail relayed through a datacenter, a real
+DocuSign share, and marketing that shouts in capitals. Each one is a rule that
+would be easy to get wrong, and each is pinned by a test.
 
 **Read that number honestly.** The corpus in `corpus/` was written by the same
 person who wrote the rules, so 100% is a *regression baseline*, not an estimate
@@ -237,7 +267,13 @@ server.js                 Express app: middleware, API routes, static SPA, boot
 lib/config.js             environment parsing and validation (the only process.env reader)
 lib/http.js               request ids, JSON logging, security headers, rate limit, error handler
 lib/validate.js           input validators used by every endpoint
-lib/parser.js             raw-email parser (folding, Received, auth-results, addresses)
+core/parser.js            raw-email parser (folding, Received, auth-results, addresses)
+core/brands.js            brands with every domain they send from, and free-mail providers
+core/netrep.js            hosting/residential ranges, high-abuse TLDs, domain shape
+core/transport.js         Received chain: hops, timing, internal relays, entry IP class
+core/content.js           body signals: forms, wallets, UPI, QR, callbacks, encoding, formatting
+core/knownbad.js          bundled indicator list and matcher (extendable)
+core/history.js           sender history held on the device, as a pure function
 lib/auth.js               SPF/DKIM/DMARC rows with one-line explanations
 lib/analyzer.js           weighted-evidence engine, verdict, explanation
 lib/scams.js              scam categories, matched lines, safe next step
@@ -293,6 +329,16 @@ Stated plainly, because a README that only lists strengths is marketing:
 - **History and shared links live in one browser.** Reports are kept in that
   device's `localStorage` (last 25). A `/r/<id>` link opens the report on the
   device that made it, not on someone else's.
+- **The indicator list is a seed, not a feed.** `core/knownbad.js` ships
+  documentation-reserved names and pattern fragments, so the repository never
+  accuses a real third party. It matches your own list the same way; it does not
+  know what is being phished today.
+- **Sender history is per device, and starts empty.** A first-contact note means
+  this device has not seen the sender, not that nobody has. Clearing site data
+  clears it.
+- **Domain age needs a network lookup.** The self-hosted `/api` route asks RDAP
+  about the sender domain and every link; the browser and the extension do not,
+  and the report says "not available" rather than guessing.
 - **The Android APK is source only so far.** The app is written and the build
   workflow is in the repo, but no APK has been built and installed yet, so the
   notification listener and SMS receiver are unproven on a real phone.

@@ -15,8 +15,9 @@ import { fileURLToPath } from "node:url";
 
 import { config } from "./lib/config.js";
 import { analyze } from "./core/analyzer.js";
-import { extractLinks } from "./core/links.js";
-import { enrichLinks } from "./lib/enrich.js";
+import { extractLinks, registrableDomain } from "./core/links.js";
+import { parseEmail } from "./core/parser.js";
+import { enrichLinks, rdapLookup } from "./lib/enrich.js";
 import { SAMPLES, getSample } from "./core/samples.js";
 import { saveReport, getReport, listReports, deleteReport, newId } from "./lib/store.js";
 import { buildSummary, narrate } from "./core/summary.js";
@@ -65,10 +66,22 @@ function bodyOf(raw) {
 
 async function analyzeWithEnrichment(raw, { enrich }) {
   let result = { redirects: {}, rdap: {} };
-  if (enrich) {
-    const links = extractLinks(bodyOf(raw));
-    if (links.length) result = await enrichLinks(links, { doRedirects: true, doRdap: true });
-  }
+  if (!enrich) return result;
+  const links = extractLinks(bodyOf(raw));
+  if (links.length) result = await enrichLinks(links, { doRedirects: true, doRdap: true });
+
+  // The sender's own domain matters as much as the links: a domain registered
+  // last week cannot have the history the message claims. Looked up once, and
+  // only when it is not a free mailbox or a reserved name (enrich.js refuses
+  // those itself).
+  try {
+    const fromDomain = parseEmail(raw).from?.domain || "";
+    const reg = fromDomain ? registrableDomain(fromDomain) : "";
+    if (reg && !result.rdap[reg]) {
+      result.rdap[reg] = await rdapLookup(reg);
+    }
+  } catch { /* a message that will not parse still gets analysed */ }
+
   return result;
 }
 

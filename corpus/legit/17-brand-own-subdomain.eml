@@ -1,0 +1,22 @@
+Return-Path: <alerts@hdfcbank.com>
+Received: from mail.hdfcbank.com (mail.hdfcbank.com [198.51.100.21])
+	by mx.corp.example (Postfix) with ESMTPS id 2B11
+	for <victim@corp.example>; Fri, 1 Jan 2027 09:00:00 +0530
+Received: from outbound.hdfcbank.com (outbound.hdfcbank.com [198.51.100.21])
+	by mail.hdfcbank.com with ESMTPS id 9901
+	for <victim@corp.example>; Fri, 1 Jan 2027 08:59:59 +0530
+Authentication-Results: mx.corp.example; spf=pass smtp.mailfrom=hdfcbank.com; dkim=pass header.d=hdfcbank.com; dmarc=pass header.from=hdfcbank.com
+From: "HDFC Bank" <alerts@hdfcbank.com>
+To: victim@corp.example
+Subject: Net banking statement for December is ready
+Date: Fri, 1 Jan 2027 08:59:58 +0530
+Message-ID: <m11.9901@hdfcbank.com>
+List-Unsubscribe: <https://hdfcbank.com/unsubscribe>
+MIME-Version: 1.0
+Content-Type: text/html; charset=UTF-8
+
+<html><body>
+<p>Your December statement is available in net banking.</p>
+<p><a href="https://netbanking.hdfcbank.com/netbanking/statement">View statement</a></p>
+<p>HDFC Bank never asks for your password, PIN or OTP by email.</p>
+</body></html>

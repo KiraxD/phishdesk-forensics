@@ -1,0 +1,17 @@
+Return-Path: <notice@micr0soft-verify.example>
+Received: from micr0soft-verify.example (micr0soft-verify.example [192.0.2.88])
+	by mx.corp.example (Postfix) with ESMTPS id 3C88
+	for <victim@corp.example>; Fri, 1 Jan 2027 18:00:00 +0530
+Received: from out.micr0soft-verify.example (out.micr0soft-verify.example [192.0.2.88])
+	by micr0soft-verify.example with ESMTPS id 9900
+	for <victim@corp.example>; Fri, 1 Jan 2027 17:59:59 +0530
+Authentication-Results: mx.corp.example; spf=fail smtp.mailfrom=micr0soft-verify.example; dkim=fail header.d=micr0soft-verify.example; dmarc=fail header.from=micr0soft-verify.example
+From: "Microsoft Account Team" <notice@micr0soft-verify.example>
+To: victim@corp.example
+Subject: Account flagged for review
+Date: Fri, 1 Jan 2027 17:59:58 +0530
+Message-ID: <u99.9900@micr0soft-verify.example>
+MIME-Version: 1.0
+Content-Type: text/html; charset="iso-8859-5"
+
+<html><body><p>&#68;&#101;&#97;&#114;&#32;&#67;&#117;&#115;&#116;&#111;&#109;&#101;&#114;&#44;&#32;&#121;&#111;&#117;&#114;&#32;&#97;&#99;&#99;&#111;&#117;&#110;&#116;&#32;&#104;&#97;&#115;&#32;&#98;&#101;&#101;&#110;&#32;&#102;&#108;&#97;&#103;&#103;&#101;&#100;&#46;</p><p>&#80;&#108;&#101;&#97;&#115;&#101;&#32;&#99;&#111;&#110;&#102;&#105;&#114;&#109;&#32;&#121;&#111;&#117;&#114;&#32;&#100;&#101;&#116;&#97;&#105;&#108;&#115;&#32;&#110;&#111;&#119;&#46;</p><p>V e r i f y &nbsp; y o u r &nbsp; a c c o u n t</p><p>The Micr0soft account team will close the mailbox within 24 hours unless you confirm.</p><p><a href="https://micr0soft-verify.example/confirm">Confirm</a></p></body></html>

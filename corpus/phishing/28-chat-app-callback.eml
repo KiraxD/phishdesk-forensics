@@ -1,0 +1,24 @@
+Return-Path: <support@refund-desk-help.example>
+Received: from refund-desk-help.example (refund-desk-help.example [198.51.100.200])
+	by mx.corp.example (Postfix) with ESMTPS id 5D09
+	for <victim@corp.example>; Fri, 1 Jan 2027 19:00:00 +0530
+Received: from srv.refund-desk-help.example (srv.refund-desk-help.example [198.51.100.200])
+	by refund-desk-help.example with ESMTPS id 3300
+	for <victim@corp.example>; Fri, 1 Jan 2027 18:59:59 +0530
+Authentication-Results: mx.corp.example; spf=none smtp.mailfrom=refund-desk-help.example; dkim=none; dmarc=none header.from=refund-desk-help.example
+From: "Refund Support Desk" <support@refund-desk-help.example>
+To: victim@corp.example
+Subject: Your cashback claim is pending verification
+Date: Fri, 1 Jan 2027 18:59:58 +0530
+Message-ID: <v11.3300@refund-desk-help.example>
+MIME-Version: 1.0
+Content-Type: text/html; charset=UTF-8
+
+<html><body>
+<p>Dear Customer,</p>
+<p>Your cashback of Rs 1,850 is pending. Message us on WhatsApp at +91 90000 00000
+or call 1800 456 7890 immediately to complete verification before the claim lapses.</p>
+<p>A processing fee of Rs 99 is required to release the cashback. Pay it and
+share the screenshot with our agent on WhatsApp.</p>
+<p><a href="https://refund-desk-help.example/claim">Claim cashback</a></p>
+</body></html>
