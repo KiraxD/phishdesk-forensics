@@ -82,6 +82,19 @@ document.addEventListener("click", (e) => {
   }
 });
 
+document.addEventListener("click", async (e) => {
+  const cp = e.target.closest("[data-copy]");
+  if (!cp) return;
+  e.preventDefault();
+  const value = cp.getAttribute("data-copy");
+  try {
+    await navigator.clipboard.writeText(value);
+    toast("Copied");
+  } catch {
+    toast(value);
+  }
+});
+
 // ---------- chrome ----------
 function chrome(active, { showNav = true, report = false } = {}) {
   const dir = state.direction;
@@ -215,7 +228,43 @@ function evidenceCard(res) {
   </div>`;
 }
 
-function authHtml(auth) {
+function summaryCard(res) {
+  const s = res.summary;
+  if (!s || !Array.isArray(s.lines) || !s.lines.length) return "";
+  const byModel = s.source === "model";
+  const provenance = byModel
+    ? `Written by a language model (${esc(s.model || "configured model")}) that was given only the findings below — never the raw email.`
+    : "Written by the tool's own narrator directly from the findings below, with no model involved.";
+  return `<div class="card summary">
+    <div class="sec-row"><h2 class="sec">Three-line verdict</h2><span class="sec-count">${byModel ? "model-written" : "evidence narrator"}</span></div>
+    <ol class="sum-lines">${s.lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ol>
+    <p class="subnote">${provenance}</p>
+  </div>`;
+}
+
+function exportCard(rep) {
+  const id = esc(rep.id);
+  return `<div class="card">
+    <h2 class="sec" style="margin-bottom:6px">Export indicators</h2>
+    <p class="note" style="margin-bottom:14px">Every domain, URL (defanged), address, hop IP and attachment in this message, as CSV for a ticket or JSON for a SIEM.</p>
+    <div class="row">
+      <a class="btn" href="${base(state.direction)}/api/report/${id}/export.csv" download>${I.arrow}<span>Download CSV</span></a>
+      <a class="btn" href="${base(state.direction)}/api/report/${id}/export.json" download>${I.arrow}<span>Download JSON</span></a>
+    </div>
+  </div>`;
+}
+
+function authHtml(auth, rows) {
+  // New reports carry a structured summary with a one-line explanation each.
+  if (rows && rows.spf) {
+    const items = ["spf", "dkim", "dmarc"].map((k) => rows[k]).filter(Boolean);
+    return `<div class="authrows">${items.map((r) => `
+      <div class="authrow ${r.state}">
+        <div class="ar-head"><span class="ar-m">${r.method}</span><span class="ar-o">${r.result === "none" ? "not present" : esc(r.result)}</span></div>
+        <div class="ar-d">${r.domain ? esc(r.domain) : "no domain reported"}${r.line ? ` · line ${r.line}` : ""}</div>
+        <div class="ar-x">${esc(r.explanation)}</div>
+      </div>`).join("")}</div>`;
+  }
   const cell = (m, info) => {
     const o = info?.outcome || "none"; let cls = "none";
     if (o === "pass") cls = "pass"; else if (["fail", "hardfail", "reject", "permerror"].includes(o)) cls = "fail";
@@ -237,6 +286,7 @@ function linkItemHtml(l) {
     "lookalike": ["risk", "Lookalike domain"], "punycode": ["risk", "Punycode"],
     "ip-literal": ["risk", "IP-literal host"], "text-mismatch": ["risk", "Text ≠ destination"],
     "shortener": ["warn", "URL shortener"],
+    "homoglyph": ["risk", "Homoglyph domain"],
   };
   const tags = l.flags.length
     ? l.flags.map((f) => { const [c, t] = labels[f] || ["", f]; return `<span class="tag ${c}">${esc(t)}</span>`; }).join("")
@@ -262,10 +312,17 @@ function linkItemHtml(l) {
   } else if (d && d.error) {
     rdap = `<div class="rdap-line muted">RDAP ${esc(l.registrable)}: ${esc(d.error)}</div>`;
   }
+  const shown = l.shownHost && l.shownHost !== l.host
+    ? `<div class="rdap-line muted">Renders as <b>${esc(l.shownHost)}</b> — the characters a browser would show.</div>`
+    : "";
+  const defanged = l.defanged
+    ? `<div class="defang"><span class="df-k">Defanged</span><code>${esc(l.defanged)}</code><button class="mini" data-copy="${esc(l.defanged)}" title="Copy the defanged URL">Copy</button></div>`
+    : "";
   return `<div class="item">
     <div class="item-host">${esc(l.host || "(no host)")}</div>
     <div class="item-url">${l.source === "html" ? "“" + esc(l.text) + "” → " : ""}${esc(l.url)}</div>
     <div class="tags">${tags}</div>
+    ${shown}${defanged}
     ${redir}${rdap}
   </div>`;
 }
@@ -395,6 +452,7 @@ function renderVerdict() {
   const rep = state.report, res = rep.result;
   paint("verdict", `
     <div class="card">${heroBlock(res)}</div>
+    ${summaryCard(res)}
     <div class="card">
       <h2 class="sec" style="margin-bottom:12px">What this means</h2>
       <div class="prose">${mdToHtml(res.explanation)}</div>
@@ -405,6 +463,7 @@ function renderVerdict() {
     </div>
     <div style="height:16px"></div>
     ${evidenceCard(res)}
+    ${exportCard(rep)}
     <div class="card">
       <h2 class="sec" style="margin-bottom:6px">Share this report</h2>
       <p class="note" style="margin-bottom:14px">Anyone with the link can open a read-only copy of this analysis.</p>
@@ -440,7 +499,7 @@ function renderHeaders() {
 
     <div class="card">
       <h2 class="sec" style="margin-bottom:14px">Authentication</h2>
-      ${authHtml(p.auth)}
+      ${authHtml(p.auth, res.authSummary)}
       ${p.authHeaders.length ? `<div class="subnote">Source · Authentication-Results, line ${p.authHeaders[0].line}</div><code class="cite-code" style="margin-top:8px">${esc(p.authHeaders[0].text)}</code>` : `<p class="subnote">No Authentication-Results header present, so SPF/DKIM/DMARC could not be read from the message.</p>`}
     </div>
 
@@ -531,7 +590,8 @@ async function renderReport(id) {
       <div class="dl">${dlRow("From", p.from)}${dlRow("Reply-To", p.replyTo)}${dlRow("Return-Path", p.returnPath)}
         <div class="dl-row"><div class="dl-k">Subject</div><div class="dl-v">${esc(p.subject || "—")}</div></div></div>
     </div>
-    <div class="card"><h2 class="sec" style="margin-bottom:14px">Authentication</h2>${authHtml(p.auth)}</div>
+    <div class="card"><h2 class="sec" style="margin-bottom:14px">Authentication</h2>${authHtml(p.auth, res.authSummary)}</div>
+    ${summaryCard(res)}
     <div class="card"><h2 class="sec" style="margin-bottom:12px">What this means</h2><div class="prose">${mdToHtml(res.explanation)}</div></div>
     ${evidenceCard(res)}
     ${res.links.length ? `<div class="card"><div class="sec-row"><h2 class="sec">Links</h2><span class="sec-count">${res.links.length}</span></div><div class="list">${res.links.map(linkItemHtml).join("")}</div></div>` : ""}

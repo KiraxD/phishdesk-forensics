@@ -1,0 +1,120 @@
+/* Banner styles for the PhishDesk extension.
+   Everything is namespaced under .pd- and written with explicit values so the
+   host mail app's theme (including dark mode) cannot break the banner. */
+
+.pd-banner {
+  --pd-ink: #16161a;
+  --pd-ink-2: #4c4d55;
+  --pd-ink-3: #7b7c85;
+  --pd-line: rgba(20, 20, 28, 0.12);
+  --pd-surface: #ffffff;
+  --pd-phish: #a62b22;
+  --pd-phish-bg: #fdf2f0;
+  --pd-susp: #8a6410;
+  --pd-susp-bg: #fdf8ec;
+  --pd-clean: #1d6b48;
+  --pd-clean-bg: #f0f8f3;
+
+  all: initial;
+  display: block;
+  box-sizing: border-box;
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--pd-line);
+  border-left-width: 4px;
+  border-radius: 10px;
+  background: var(--pd-surface);
+  color: var(--pd-ink);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: left;
+  direction: ltr;
+}
+
+.pd-banner * { box-sizing: border-box; font-family: inherit; }
+
+.pd-banner.pd-phishing { border-left-color: var(--pd-phish); background: var(--pd-phish-bg); }
+.pd-banner.pd-suspicious { border-left-color: var(--pd-susp); background: var(--pd-susp-bg); }
+.pd-banner.pd-clean { border-left-color: var(--pd-clean); background: var(--pd-clean-bg); }
+.pd-banner.pd-loading { border-left-color: var(--pd-ink-3); background: #fafafa; }
+.pd-banner.pd-error { border-left-color: var(--pd-ink-3); background: #fafafa; }
+
+.pd-top {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pd-verdict {
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.pd-phishing .pd-verdict { color: var(--pd-phish); }
+.pd-suspicious .pd-verdict { color: var(--pd-susp); }
+.pd-clean .pd-verdict { color: var(--pd-clean); }
+.pd-loading .pd-verdict, .pd-error .pd-verdict { color: var(--pd-ink-2); }
+
+.pd-auth {
+  font-size: 11.5px;
+  color: var(--pd-ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.pd-report {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--pd-ink-2);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.pd-report:hover { color: var(--pd-ink); }
+
+.pd-reasons {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+}
+.pd-reasons li {
+  position: relative;
+  padding-left: 14px;
+  color: var(--pd-ink-2);
+  font-size: 12.5px;
+}
+.pd-reasons li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.5;
+}
+
+.pd-foot {
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--pd-ink-3);
+}
+.pd-foot a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+
+.pd-dismiss {
+  all: unset;
+  position: relative;
+  float: right;
+  top: -2px;
+  margin-left: 8px;
+  padding: 0 4px;
+  font-size: 15px;
+  line-height: 1;
+  color: var(--pd-ink-3);
+  cursor: pointer;
+}
+.pd-dismiss:hover { color: var(--pd-ink); }
