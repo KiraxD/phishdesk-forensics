@@ -194,9 +194,38 @@ export function decodeEncodedWords(str) {
 /**
  * Main entry: parse a raw email into a structured object.
  */
+/**
+ * True when the text starts with something that looks like RFC 5322 headers:
+ * two or more `Name: value` lines at the top, before any blank line.
+ */
+function looksLikeHeaders(lines) {
+  let seen = 0;
+  for (const line of lines) {
+    if (!line.trim()) break;
+    if (/^[A-Za-z][A-Za-z0-9-]{1,40}:\s?/.test(line)) seen += 1;
+    else return false;
+    if (seen >= 2) return true;
+  }
+  return false;
+}
+
 export function parseEmail(raw) {
   raw = String(raw || "");
   const lines = splitLines(raw);
+
+  // A message forwarded from a phone, a shared text or a pasted scam body often
+  // has no headers at all. Give it minimal ones so the content checks run on the
+  // whole text, instead of reading the first line as a header and finding an
+  // empty message that looks clean.
+  if (lines.length && !looksLikeHeaders(lines)) {
+    const text = lines.join("\n").trim();
+    if (text) {
+      const parsed = parseEmail(`From: (unknown sender)\nSubject: (message)\n\n${text}`);
+      parsed.bodyOnly = true;
+      return parsed;
+    }
+  }
+
   const headerEnd = findHeaderEnd(lines);
   const headers = parseHeaderBlock(lines, headerEnd);
   const body = lines.slice(headerEnd + 1).join("\n");

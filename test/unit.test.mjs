@@ -124,3 +124,18 @@ test("validate: rejects the wrong shape with a 400", () => {
   assert.throws(() => asReportId("../../etc/passwd"), /Invalid report id/);
   assert.equal(asString("  ok  ", { name: "x" }), "ok");
 });
+
+test("a message with no headers is still checked as a body", () => {
+  // This is the shape the Android app feeds in from a notification or an SMS.
+  const body = "Your KYC is expiring today. Scan this QR or your account will be blocked. " +
+    "Approve the UPI collect request to receive your refund: https://sbi-kyc-verify.example/up";
+  assert.equal(parseEmail(body).bodyOnly, true);
+  const r = analyze(body, {});
+  assert.equal(r.verdict, "phishing");
+  assert.ok(r.scam && r.scam.primary, "a scam category is named");
+});
+
+test("an ordinary chat message stays clean", () => {
+  const r = analyze("Hi, this is Meera from class. Are we meeting at 6 for the group project?", {});
+  assert.equal(r.verdict, "clean");
+});

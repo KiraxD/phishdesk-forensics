@@ -1,0 +1,68 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - "core/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Bundle the shared engine into the app
+        run: |
+          npx --yes esbuild@0.21.5 core/index.js \
+            --bundle --format=iife --global-name=PhishDeskCore \
+            --outfile=android/app/src/main/assets/core.js
+          wc -c android/app/src/main/assets/core.js
+
+      - name: Score the bundled engine against the corpus
+        run: node test/run-corpus.mjs --fail-under 0.90
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: "8.7"
+
+      - name: Decode the signing keystore, when one is configured
+        if: ${{ secrets.PHISHDESK_KEYSTORE_BASE64 != '' }}
+        run: |
+          echo "${{ secrets.PHISHDESK_KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/phishdesk.jks"
+          echo "PHISHDESK_KEYSTORE=$RUNNER_TEMP/phishdesk.jks" >> "$GITHUB_ENV"
+          echo "PHISHDESK_KEYSTORE_PASSWORD=${{ secrets.PHISHDESK_KEYSTORE_PASSWORD }}" >> "$GITHUB_ENV"
+          echo "PHISHDESK_KEY_ALIAS=${{ secrets.PHISHDESK_KEY_ALIAS }}" >> "$GITHUB_ENV"
+          echo "PHISHDESK_KEY_PASSWORD=${{ secrets.PHISHDESK_KEY_PASSWORD }}" >> "$GITHUB_ENV"
+
+      - name: Build the APK
+        run: gradle -p android assembleRelease --no-daemon
+
+      - name: Name the artifact
+        run: |
+          mkdir -p out
+          cp android/app/build/outputs/apk/release/app-release.apk out/phishdesk-${GITHUB_SHA::7}.apk
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phishdesk-apk
+          path: out/*.apk
+
+      - name: Attach the APK to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/*.apk

@@ -1,0 +1,20 @@
+<!doctype html>
+<html>
+  <head><meta charset="utf-8" /><title>PhishDesk core</title></head>
+  <body>
+    <script src="core.js"></script>
+    <script>
+      // Called from Kotlin through evaluateJavascript. Returns the same JSON the
+      // web app renders, produced by the same engine file.
+      window.analyzeText = function (raw) {
+        try {
+          var result = PhishDeskCore.analyze(String(raw || ""), {});
+          result.summary = PhishDeskCore.narrate(result);
+          return JSON.stringify(result);
+        } catch (e) {
+          return JSON.stringify({ error: String(e && e.message ? e.message : e) });
+        }
+      };
+    </script>
+  </body>
+</html>

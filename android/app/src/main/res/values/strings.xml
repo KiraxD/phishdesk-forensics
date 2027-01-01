@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PhishDesk</string>
+    <string name="listener_label">PhishDesk checks notifications</string>
+    <string name="report_title">PhishDesk report</string>
+    <string name="channel_name">Scam alerts</string>
+    <string name="channel_desc">Raised when a message on this phone matches a scam pattern</string>
+
+    <string name="intro_title">Checks that run on your phone</string>
+    <string name="intro_body">PhishDesk reads the messages you allow it to read, checks them here, and tells you when one matches a known scam pattern. Nothing is uploaded: this app has no internet permission at all, so it cannot send anything anywhere.</string>
+
+    <string name="perm_notifications_title">Read notifications</string>
+    <string name="perm_notifications_body">Lets PhishDesk see notifications from messaging apps, so a WhatsApp or Gmail message is checked the moment it arrives. Android shows you the full list of apps and lets you pick which ones. PhishDesk reads only apps you enable, only the notification text, and keeps none of it.</string>
+    <string name="btn_notifications">Open notification access</string>
+
+    <string name="perm_sms_title">Read SMS</string>
+    <string name="perm_sms_body">Lets PhishDesk check a text message as it arrives, without waiting for you to open anything. Required only for SMS; skip it and everything else still works.</string>
+    <string name="btn_sms">Allow SMS</string>
+
+    <string name="perm_alert_title">Show alerts</string>
+    <string name="perm_alert_body">Needed on Android 13 and later so PhishDesk can raise its own notification when something looks wrong.</string>
+    <string name="btn_alert">Allow alerts</string>
+
+    <string name="manual_title">Or check something yourself</string>
+    <string name="manual_body">Paste a message, or share one to PhishDesk from any app. This works with no permissions granted.</string>
+    <string name="hint_paste">Paste a suspicious message</string>
+    <string name="btn_check">Check it</string>
+    <string name="paste_first">Paste a message first</string>
+    <string name="checking">Checking on this device…</string>
+    <string name="check_failed">The check could not run</string>
+    <string name="already_granted">Already granted</string>
+
+    <string name="status_listener">Notification access: %1$s</string>
+    <string name="status_sms">SMS access: %1$s</string>
+    <string name="status_network">Network permission: none. This app cannot send data anywhere.</string>
+
+    <string name="report_source">Checked from: %1$s</string>
+    <string name="report_verdict">Verdict: %1$s (%2$d%% confidence)</string>
+    <string name="report_category">Scam type: %1$s</string>
+    <string name="report_signals">What triggered it:</string>
+    <string name="report_local">Checked on this phone. Nothing was uploaded.</string>
+    <string name="no_report">No report to show</string>
+</resources>
