@@ -1,20 +1,15 @@
 // background.js — service worker for the PhishDesk extension.
 //
-// One job: take the message fields a content script extracted, post them to
-// PhishDesk's /api/quick endpoint, and hand the compact verdict back. The
-// request is made here rather than in the page so the page's own network and
-// CORS rules never apply, and so the answer can be cached per message while the
-// user moves between threads.
+// One job: take the message fields a content script extracted, run the shared
+// engine on them here, and hand the compact verdict back. Nothing is sent
+// anywhere: the engine is bundled into vendor/core.mjs from core/ at the repo
+// root, so the extension runs exactly the rules the web app and the tests use.
+// The analysis happens in the worker rather than the page so the page's own
+// network and CORS rules never apply, and so the answer can be cached per
+// message while the user moves between threads.
 
-const DEFAULT_ENDPOINT = "https://phishdesk-forensics.embarko.app";
+import { analyze, narrate } from "./vendor/core.mjs";
 
-async function endpoint() {
-  const { phishdeskEndpoint } = await chrome.storage.sync.get({ phishdeskEndpoint: DEFAULT_ENDPOINT });
-  return String(phishdeskEndpoint || DEFAULT_ENDPOINT).replace(/\/+$/, "");
-}
-
-// Small in-memory cache so re-rendering a thread does not re-post the same
-// message. Keyed by a cheap digest of the fields that matter.
 const cache = new Map();
 const CACHE_MAX = 40;
 
@@ -25,57 +20,73 @@ function keyFor(payload) {
   return String(h);
 }
 
-async function analyze(payload) {
+/** Build a raw message from what the content script could read. */
+function toRaw(p) {
+  const headers = [];
+  if (p.from) headers.push(`From: ${p.from}`);
+  if (p.to) headers.push(`To: ${p.to}`);
+  if (p.replyTo) headers.push(`Reply-To: ${p.replyTo}`);
+  if (p.subject) headers.push(`Subject: ${p.subject}`);
+  if (p.headers && typeof p.headers === "string" && p.headers.trim()) headers.push(p.headers.trim());
+  const body = [p.text || "", p.html || ""].filter(Boolean).join("\n");
+  if (!headers.length) return body;               // body only: the parser handles it
+  return `${headers.join("\n")}\n\n${body}`;
+}
+
+function compact(result, payload) {
+  // The banner wants the same shape the server used to send: verdict,
+  // confidence, a one-line auth summary, and up to three reasons.
+  const top = (result.findings || [])
+    .filter((f) => f.weight > 0)
+    .sort((a, b) => b.weight - a.weight)
+    .slice(0, 3)
+    .map((f) => ({ title: f.title || f.id, weight: f.weight }));
+  const scam = result.scam?.primary
+    ? { name: result.scam.primary.name, hits: (result.scam.primary.hits || []).slice(0, 3) }
+    : null;
+  return {
+    ok: true,
+    verdict: result.verdict,
+    confidence: result.confidence,
+    score: result.score,
+    auth: result.authSummary?.line || result.authSummary?.summary || "",
+    reasons: top,
+    scam,
+    summary: result.summary?.lines || [],
+    reportUrl: null,          // no server copy exists; the check is local
+    local: true,
+    source: payload.source || "webmail",
+  };
+}
+
+function analyzePayload(payload) {
   const key = keyFor(payload);
   if (cache.has(key)) return cache.get(key);
-
-  const base = await endpoint();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20000);
   try {
-    const res = await fetch(`${base}/api/quick`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      signal: controller.signal,
-      body: JSON.stringify({
-        from: payload.from || "",
-        to: payload.to || "",
-        replyTo: payload.replyTo || "",
-        subject: payload.subject || "",
-        text: payload.text || "",
-        html: payload.html || "",
-        headers: payload.headers || undefined,
-        source: payload.source || "webmail",
-      }),
-    });
-    if (!res.ok) {
-      const detail = await res.text().catch(() => "");
-      return { ok: false, error: `PhishDesk answered ${res.status}${detail ? `: ${detail.slice(0, 160)}` : ""}` };
-    }
-    const data = await res.json();
+    const result = analyze(toRaw(payload), {});
+    result.summary = narrate(result);
+    const out = compact(result, payload);
     if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value);
-    cache.set(key, data);
-    return data;
+    cache.set(key, out);
+    return out;
   } catch (e) {
-    const reason = e?.name === "AbortError" ? "PhishDesk took too long to answer" : `Could not reach PhishDesk (${e?.message || "network error"})`;
-    return { ok: false, error: reason };
-  } finally {
-    clearTimeout(timer);
+    return { ok: false, error: `The local check failed (${e?.message || "unknown error"})` };
   }
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === "phishdesk:analyze") {
-    analyze(msg.payload || {}).then(sendResponse);
-    return true; // keep the channel open for the async reply
+    sendResponse(analyzePayload(msg.payload || {}));
+    return false; // answered synchronously; the engine runs in-process
   }
-  if (msg?.type === "phishdesk:endpoint") {
-    endpoint().then((base) => sendResponse({ endpoint: base }));
-    return true;
+  if (msg?.type === "phishdesk:engine") {
+    sendResponse({ local: true, version: chrome.runtime.getManifest().version });
+    return false;
   }
   return false;
 });
 
-// Clicking the toolbar icon opens the options page, where the endpoint and a
-// connection test live. There is no popup: the banner is the whole interface.
+// Clicking the toolbar icon opens the options page, which now just explains
+// that the check is local and offers a self-test. There is no popup: the banner
+// is the whole interface.
 chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());

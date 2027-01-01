@@ -1,6 +1,6 @@
 # PhishDesk
 
-**Explainable scam and phishing forensics for email.**
+**Explainable scam and phishing forensics, running on your own device.**
 
 Paste a suspect message and PhishDesk tells you what kind of attack it is — fake
 internship, UPI/KYC refund scam, courier fee, sextortion, phishing for
@@ -8,7 +8,13 @@ credentials — with the exact lines that triggered it and one safe next step. E
 finding cites the header line, URL or attachment behind it. No black box, no
 hidden model, no telemetry.
 
-**Live demo: <https://phishdesk-forensics.embarko.app>**
+**The analysis runs locally.** In the web app the engine is loaded into the page
+and runs there; in the browser extension it runs in the extension's worker; in
+the Android app it runs on the phone. **Message content is never uploaded.**
+There is one engine in `core/`, and every surface runs that same code.
+
+**Live demo: <https://phishdesk-forensics.embarko.app>** — the hosted copy
+analyses in your browser, so the demo uploads nothing either.
 
 ```
 $ curl -s localhost:3000/api/health
@@ -28,7 +34,8 @@ $ curl -s localhost:3000/api/health
 | **Transport** | Private-address hops inside a message that claims an external origin, and a first hop unrelated to the sender's domain. |
 | **Scam patterns** | Nine categories: fake job/internship, lottery/prize, investment and crypto, courier/delivery, bank-KYC-UPI refund, tech support, account suspension, extortion/sextortion, fake government or tax notice. The India-relevant ones (UPI/KYC, fake internships, courier/OTP) carry more weight. Each hit quotes the line that matched. |
 | **Export** | Indicators as **CSV** (ticket) or **JSON** (SIEM): domains, defanged URLs, addresses, hop IPs, attachments, Message-ID. |
-| **Browser extension** | Chrome MV3 extension that reads the message open in Gmail or Outlook web and puts the verdict banner above it — see [`extension/README.md`](extension/README.md). |
+| **Browser extension** | Chrome MV3 extension that reads the message open in Gmail or Outlook web and puts the verdict banner above it, computed inside the extension — see [`extension/README.md`](extension/README.md). |
+| **Android app** | Sideloaded Kotlin app: checks notifications from WhatsApp, SMS and mail apps and incoming SMS on the device, and raises its own alert. No internet permission at all — see [`android/README.md`](android/README.md). |
 | **Share target** | Android share sheet → PhishDesk: share a message from WhatsApp or SMS and land on its verdict. |
 
 ## How the verdict is produced
@@ -55,6 +62,22 @@ narrator from those findings. An optional language-model pass can rewrite it whe
 `PHISHDESK_LLM_KEY` is set; it receives only the findings digest, never the raw
 email, and the report always states which writer ran. **No key ships with this
 repo, so the public deployment uses the narrator.**
+
+## One engine, three hosts
+
+`core/` holds the rules: parser, analyzer, scam categories, link and homoglyph
+checks, defanging, IOC export and the three-line verdict. It has no Node
+builtins and makes no network calls.
+
+| Host | How it runs the engine |
+| --- | --- |
+| Web app (`public/app.js`) | imports `core/*.js` directly as ES modules; a scan is a function call in the page |
+| Extension (`extension/background.js`) | imports `extension/vendor/core.mjs`, bundled from `core/` by `npm run build:ext` |
+| Android (`android/`) | `npm run build:core` bundles `core/` into the app's assets; a headless WebView runs it on the phone |
+| Tests and corpus | import `core/` directly, so the accuracy numbers describe the shipped engine |
+
+`npm run build` produces both bundles. `server.js` still serves `/api` for anyone
+who wants to run their own instance, but the app no longer calls it.
 
 ## Measured accuracy
 
@@ -87,8 +110,13 @@ Node 20 or newer.
 git clone https://github.com/KiraxD/phishdesk-forensics
 cd phishdesk-forensics
 npm install
+npm run build             # bundles core/ for the extension and the Android app
 npm start                 # http://localhost:3000
 ```
+
+You do not need the server to use PhishDesk: `public/` plus `core/` is a static
+app that analyses in the browser. The server exists so you can also self-host the
+API, keep server-side history, and enrich links.
 
 With Docker:
 
@@ -257,9 +285,20 @@ Stated plainly, because a README that only lists strengths is marketing:
   SQLite/Postgres for real volume.
 - **The corpus is self-authored.** 100% on it is a regression baseline, not a
   real-world accuracy claim (see *Measured accuracy*).
-- **Link enrichment depends on the network.** Without outbound access, redirect
-  chains and domain ages are simply absent; the verdict then rests on headers,
-  language and link structure.
+- **Link enrichment depends on the network, and the browser does not do it.**
+  Following redirects and looking up domain ages needs outbound DNS and HTTP, so
+  the local engine skips it: the verdict rests on headers, language, link
+  structure, homoglyphs and attachment names. The self-hosted `/api` route can
+  still enrich if you want that trade.
+- **History and shared links live in one browser.** Reports are kept in that
+  device's `localStorage` (last 25). A `/r/<id>` link opens the report on the
+  device that made it, not on someone else's.
+- **The Android APK is source only so far.** The app is written and the build
+  workflow is in the repo, but no APK has been built and installed yet, so the
+  notification listener and SMS receiver are unproven on a real phone.
+- **The Android app needs permissions that deserve thought.** Notification access
+  and SMS reading are broad; that is why the app has no internet permission and
+  why onboarding explains each one and the app works without them.
 - **The extension reads only what the page shows.** Gmail and Outlook web do not
   expose transport headers, so SPF/DKIM/DMARC read as "not visible in this view"
   there. Use the app with the raw message for the full check.

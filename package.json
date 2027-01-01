@@ -9,7 +9,9 @@
     "test": "node --test test/unit.test.mjs",
     "corpus": "node test/run-corpus.mjs",
     "check": "node --test test/unit.test.mjs && node test/run-corpus.mjs --fail-under 0.90",
-    "build:core": "npx --yes esbuild@0.21.5 core/index.js --bundle --format=iife --global-name=PhishDeskCore --outfile=android/app/src/main/assets/core.js"
+    "build:core": "npx --yes esbuild@0.21.5 core/index.js --bundle --format=iife --global-name=PhishDeskCore --outfile=android/app/src/main/assets/core.js",
+    "build:ext": "npx --yes esbuild@0.21.5 core/index.js --bundle --format=esm --outfile=extension/vendor/core.mjs",
+    "build": "npm run build:core && npm run build:ext"
   },
   "engines": {
     "node": ">=20"

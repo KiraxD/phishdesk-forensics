@@ -35,23 +35,24 @@
 <body>
 <main>
   <h1>PhishDesk extension</h1>
-  <p class="lead">Where the verdict banner sends the message it reads.</p>
+  <p class="lead">The verdict banner is computed inside the extension. There is no endpoint to configure and nothing is uploaded.</p>
 
-  <label for="endpoint">PhishDesk endpoint</label>
-  <input id="endpoint" type="url" spellcheck="false" placeholder="https://phishdesk-forensics.embarko.app" />
   <div class="row">
-    <button class="primary" id="save">Save</button>
-    <button id="test">Test connection</button>
-    <button id="reset">Reset to default</button>
+    <button id="test" class="primary">Run a self-test</button>
   </div>
-  <div class="status" id="status"></div>
+  <div id="status" class="status"></div>
 
-  <div class="note">
-    <p><b>What this extension reads:</b> the sender line, the subject, the body of the message you have open, and the links inside that body, on Gmail and Outlook web only. It sends those fields to the endpoint above and shows the answer as a banner.</p>
-    <p><b>What it never reads:</b> your mailbox list, other conversations, contacts, attachments, passwords or any other site. It does not store message content; only the last verdict is kept in memory while the tab is open.</p>
-    <p>Mail pages do not expose the transport headers, so SPF, DKIM and DMARC show as "not visible in this view". Paste the raw message into PhishDesk for the full check.</p>
-  </div>
-</main>
-<script src="options.js"></script>
+  <p class="note">
+    <b>What it reads.</b> On Gmail and Outlook web, the content script reads the open message:
+    sender, subject, reply-to, the body text and the links in it. It passes that to this extension's
+    service worker, which runs the PhishDesk engine locally and returns a verdict. No message content
+    is sent to any server, and the extension has no permission for any other site.
+  </p>
+  <p class="note">
+    <b>What it does not do.</b> It does not read other tabs, your mailbox list, your contacts or
+    anything you do not open. It does not scan in the background.
+  </p>
+</main></main>
+<script type="module" src="options.js"></script>
 </body>
 </html>
