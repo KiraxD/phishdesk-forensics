@@ -48,6 +48,24 @@ $ curl -s localhost:3000/api/health
 | **Android app** | Sideloaded Kotlin app: checks notifications from WhatsApp, SMS and mail apps and incoming SMS on the device, and raises its own alert. No internet permission at all — see [`android/README.md`](android/README.md). |
 | **Share target** | Android share sheet → PhishDesk: share a message from WhatsApp or SMS and land on its verdict. |
 
+## See it working
+
+Two short screen recordings, recorded from this repository with a real Chrome:
+
+- [`docs/media/verdict-walkthrough.mp4`](docs/media/verdict-walkthrough.mp4) — paste a
+  raw message, get the verdict, the scam category, "what else was checked" and the
+  evidence chain behind each weight.
+- [`docs/media/phone-offline.mp4`](docs/media/phone-offline.mp4) — the same app at
+  phone size: a UPI/KYC message is analysed, then the page is reloaded with the
+  network cut to show the installed shell opening offline.
+
+**What is not in these videos, honestly:** the Chrome extension's banner. Chrome in
+the environment these were recorded in will not serve an unpacked extension's
+content scripts, so the banner could not be filmed working — and a demo that fakes
+it would be worse than no demo. Install it yourself with the steps in
+[`extension/README.md`](extension/README.md); the engine it runs is the same one in
+these recordings.
+
 ## How the verdict is produced
 
 `lib/analyzer.js` holds a single `WEIGHTS` table; every finding is a named piece
