@@ -88,7 +88,7 @@ a:hover { text-decoration: underline; }
 .shell {
   max-width: var(--col);
   margin: 0 auto;
-  /* bottom space keeps page content clear of the fixed Embarko badge (lower-left) */
+  /* bottom space keeps the last card clear of the home-indicator area on a phone */
   padding: 0 20px calc(96px + env(safe-area-inset-bottom));
 }
 
@@ -153,8 +153,8 @@ h1.title { font-size: 27px; font-weight: 700; letter-spacing: -0.03em; line-heig
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
-  /* extra bottom padding keeps a ~56px empty band at the card foot so the fixed
-     Embarko badge (lower-left) only ever overlaps padding, never glyphs */
+  /* extra bottom padding keeps a ~56px empty band at the card foot, so anything
+     a host overlays in a corner lands on padding rather than on text */
   padding: 22px 22px 56px;
   margin-bottom: 16px;
   box-shadow: var(--shadow-md);

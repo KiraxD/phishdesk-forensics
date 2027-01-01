@@ -19,9 +19,11 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Unit tests
-        run: node --test test/unit.test.mjs
+        run: node --test test/*.test.mjs
       - name: Corpus accuracy
-        run: node test/run-corpus.mjs --fail-under 0.90
+        run: node test/run-corpus.mjs --fail-under 0.98
+      - name: Build the hosted bundle
+        run: npm run build:web
       - name: Boot the server and check the API
         run: |
           node server.js &
@@ -31,4 +33,10 @@ jobs:
             -H 'content-type: application/json' \
             -d '{"raw":"From: a@paypa1.example\nSubject: verify\n\nverify your account https://bit.example/x","enrich":false}' \
             | grep -q '"verdict"'
+          kill %1
+      - name: Health endpoint reports the package version
+        run: |
+          node server.js &
+          sleep 2
+          curl -fsS http://localhost:3000/api/health | grep -q "\"version\":\"$(node -p "require('./package.json').version")\"" 
           kill %1

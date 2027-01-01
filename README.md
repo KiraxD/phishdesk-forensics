@@ -18,12 +18,13 @@ identity, transport, links, attachments, what the message asks for, encoding,
 formatting, a bundled indicator list and per-device sender history — see
 [`docs/SIGNALS.md`](docs/SIGNALS.md).
 
-**Live demo: <https://phishdesk-forensics.embarko.app>** — the hosted copy
-analyses in your browser, so the demo uploads nothing either.
+**Live: <https://phishdesk-forensics.vercel.app>** — deployed from this repo's
+`main` branch on Vercel. The hosted copy analyses in your browser, so it uploads
+nothing either; the only request the page makes is for its own files.
 
 ```
-$ curl -s localhost:3000/api/health
-{"ok":true,"time":"2027-01-01T10:47:40.905Z","version":"1.1.0"}
+$ curl -s https://phishdesk-forensics.vercel.app/api/health
+{"ok":true,"time":"2027-01-02T00:20:11.402Z","version":"1.2.0"}
 ```
 
 ---
@@ -248,17 +249,40 @@ ignored by git.
 
 ## Deploy
 
-Any Node host that runs `node server.js` with a writable `DATA_DIR`:
+The repository is the source of truth: a push to `main` deploys production.
+
+### Vercel (how the live copy runs)
+
+`vercel.json` describes everything, so importing the repo is the whole setup:
+
+| Piece | How |
+| --- | --- |
+| Build | `npm run build:web` — `scripts/build-static.mjs` copies `public/` and `core/` into `dist/` and fails the build if the service worker lists a module that is not there |
+| Output | `dist/` — the app and the engine, served from the same origin so `/core/*.js` loads as ES modules |
+| API | `api/index.js` exports the same Express app `npm start` runs, so `/api/*` works as a serverless function |
+| Version | `/api/health` reads `package.json`, so it reports what is deployed, not a constant |
+| Secrets | none. There is no key in the repo and none needed to run it; the optional model pass reads `PHISHDESK_LLM_KEY` from the environment and stays off when it is unset |
+| Data | `DATA_DIR` defaults to `/tmp/phishdesk-data` on Vercel (the code directory is read-only there) and to `./data` everywhere else |
+
+A clean clone reproduces the deployment exactly:
+
+```bash
+git clone https://github.com/KiraxD/phishdesk-forensics && cd phishdesk-forensics
+npm ci
+npm run build:web      # dist/
+npm start              # or: npx vercel deploy --prod
+```
+
+### Any Node host
 
 ```bash
 DATA_DIR=/var/lib/phishdesk PORT=8080 NODE_ENV=production npm start
 ```
 
-The demo runs on **Embarko** as a Node service at
-`https://phishdesk-forensics.embarko.app`. Docker, Fly, Railway and a plain VM
-all work the same way: set `DATA_DIR`, keep the process alive, put a TLS proxy in
-front. If you run more than one instance, move the report store off the local
-filesystem and the rate limiter onto a shared store — see *Known limits*.
+Docker, Fly, Railway and a plain VM all work the same way: set `DATA_DIR`, keep
+the process alive, put a TLS proxy in front. If you run more than one instance,
+move the report store off the local filesystem and the rate limiter onto a shared
+store — see *Known limits*.
 
 ## API
 
@@ -377,5 +401,4 @@ new detections need a corpus sample, and a change that raises false positives on
 
 MIT — see [LICENSE](LICENSE).
 
-Built as an entry for the Embarko Student Challenge (December 2026) with AI
-assistance, and maintained as a real tool since.
+Built in December 2026 with AI assistance, and maintained as a real tool since.

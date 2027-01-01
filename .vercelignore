@@ -1,0 +1,10 @@
+# Not needed to build or run the hosted app.
+android/
+corpus/
+test/
+extension/
+node_modules/
+data/
+dist/
+*.md
+!README.md

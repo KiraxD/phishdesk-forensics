@@ -11,7 +11,8 @@
     "check": "node --test test/*.test.mjs && node test/run-corpus.mjs --fail-under 0.98",
     "build:core": "npx --yes esbuild@0.21.5 core/index.js --bundle --format=iife --global-name=PhishDeskCore --outfile=android/app/src/main/assets/core.js",
     "build:ext": "npx --yes esbuild@0.21.5 core/index.js --bundle --format=esm --outfile=extension/vendor/core.mjs",
-    "build": "npm run build:core && npm run build:ext"
+    "build": "npm run build:core && npm run build:ext && npm run build:web",
+    "build:web": "node scripts/build-static.mjs"
   },
   "engines": {
     "node": ">=20"
