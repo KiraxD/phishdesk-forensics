@@ -12,12 +12,15 @@ import { updateRecord, senderKey } from "/core/history.js";
 import { narrate } from "/core/summary.js";
 import { SAMPLES, getSample } from "/core/samples.js";
 import { buildIOCs, iocsToCsv } from "/core/ioc.js";
+import * as M from "/motion.js";
 
 const root = document.getElementById("root");
 const toastEl = document.getElementById("toast");
 const themeMeta = document.getElementById("themeColor");
 
 const state = { report: null, direction: "b" };
+// Last numbers rolled, so a re-render only animates the digits that changed.
+const lastNums = { confidence: null, score: null };
 
 // ---------- local history (this device only) ----------
 const HISTORY_KEY = "pfd:history";
@@ -143,7 +146,7 @@ function chrome(active, { showNav = true, report = false } = {}) {
   const navHtml = showNav ? `<nav class="nav">${TABS.map((t) => {
     const disabled = t.needsReport && !state.report;
     return `<button data-go="${t.route}" class="${active === t.key ? "active" : ""}" ${disabled ? "disabled" : ""}>${t.label}</button>`;
-  }).join("")}</nav>` : "";
+  }).join("")}<span class="nav-pill" aria-hidden="true"></span></nav>` : "";
   return `
     <div class="topbar">
       <a class="mark" data-go="/" aria-label="Phishing Forensics Desk home">${I.shield}</a>
@@ -166,6 +169,7 @@ function paint(active, bodyHtml, opts) {
   root.className = cls;
   themeMeta.setAttribute("content", state.direction === "b" ? "#121214" : "#f4f3f0");
   root.innerHTML = `<div class="shell">${chrome(active, opts)}${bodyHtml}</div>`;
+  M.afterPaint();
   window.scrollTo(0, 0);
 }
 
@@ -274,11 +278,11 @@ function heroBlock(res) {
   const lo = -40, hi = 120;
   const pos = Math.max(2, Math.min(98, ((res.score - lo) / (hi - lo)) * 100));
   return `<div class="hero">
-    <div class="hero-num">${res.confidence}%</div>
+    <div class="hero-num"><span class="num-roll" data-roll="confidence">0</span><span class="pct">%</span></div>
     <div class="hero-conf">confidence</div>
     <div class="hero-label ${v}">${verdictLabel(v, res)}</div>
     ${res.scam && res.scam.primary ? `<div class="hero-cat">${esc(res.scam.primary.name)}</div>` : ""}
-    <div class="hero-sub">Weighted score ${res.score} · ${res.findings.length} signals examined</div>
+    <div class="hero-sub">Weighted score <span class="num-roll" data-roll="score">0</span> · ${res.findings.length} signals examined</div>
     <div class="scale">
       <div class="scale-track">
         <div class="scale-seg clean" style="width:36%"></div>
@@ -302,10 +306,10 @@ function citeHtml(ev) {
   return `<div class="cite"><div class="cite-ref">${ref}</div><code class="cite-code">${body}</code></div>`;
 }
 
-function findingHtml(f) {
+function findingHtml(f, idx) {
   const dot = f.weight < 0 ? "good" : (["critical", "high"].includes(f.severity) ? "risk" : "risk med");
   const w = (f.weight > 0 ? "+" : "") + f.weight;
-  return `<div class="finding">
+  return `<div class="finding" role="button" tabindex="0" data-finding="${idx ?? ""}">
     <span class="finding-dot ${dot}"></span>
     <div class="finding-body">
       <div class="finding-head"><span class="finding-title">${esc(f.title)}</span><span class="finding-weight">${w}</span></div>
@@ -583,34 +587,133 @@ async function loadSamples() {
 async function runAnalyze(raw) {
   raw = (raw || "").trim();
   if (!raw) return toast("Paste an email first");
-  showLoader();
+
+  // The button becomes the progress indicator, and the page shows the verdict
+  // screen's own shape as a skeleton while the engine works.
+  paintSkeletonIntake();
+  const btn = document.getElementById("analyzeBtn");
+  M.startButtonProgress(btn);
+  await M.nextFrame();
+
+  let rep;
   try {
     const result = analyzeLocal(raw);
-    const rep = { id: newLocalId(), createdAt: new Date().toISOString(), label: "local", enriched: false, result };
-    historySave(rep);
-    state.report = rep;
-    sessionStorage.setItem("pfd:lastId", rep.id);
-    go("/verdict");
-  } catch (e) { toast(e.message); render(); }
+    rep = { id: newLocalId(), createdAt: new Date().toISOString(), label: "local", enriched: false, result };
+  } catch (e) {
+    M.resetButtonProgress(btn);
+    toast(e.message);
+    return render();
+  }
+
+  historySave(rep);
+  state.report = rep;
+  sessionStorage.setItem("pfd:lastId", rep.id);
+
+  // Done: the button draws its check while the real screen paints underneath
+  // the skeleton, which crossfades out over 200ms.
+  M.finishButtonProgress(btn);
+  const skeleton = M.freezeSkeleton();
+  go("/verdict");
+  M.crossfadeIn(skeleton, 200);
 }
 
-function showLoader() {
-  paint("intake", `<div class="card"><div class="loader">
-    <div class="spinner"></div>
-    <div class="l-step" id="lstep">Parsing headers…</div>
-    <div class="l-sub">Analysing on this device. Nothing is uploaded.</div>
-  </div></div>`, { showNav: true });
-  const steps = ["Parsing headers…", "Evaluating SPF, DKIM and DMARC…", "Checking sender alignment…", "Reading every link…", "Matching scam patterns…", "Weighing the evidence…"];
-  let i = 0; const el = document.getElementById("lstep");
-  showLoader._t = setInterval(() => { i = (i + 1) % steps.length; if (el) el.textContent = steps[i]; }, 850);
-  window.addEventListener("popstate", () => clearInterval(showLoader._t), { once: true });
+// The skeleton screen: same shell, same nav, the verdict's shape where the
+// results will land, and the analyze button still on screen as the progress.
+function paintSkeletonIntake() {
+  paint("intake", `
+    <p class="eyebrow">Forensic intake</p>
+    <h1 class="title">Reading the message…</h1>
+    <div class="row" style="margin-bottom:16px">
+      <button class="btn primary grow" id="analyzeBtn">${I.search}<span>Analyze</span></button>
+    </div>
+    ${M.skeletonVerdictHtml()}
+  `);
+}
+
+// ---------- the reader's own call (local, reversible) ----------
+const TAGS_KEY = "pfd:tags";
+function tagGet(id) {
+  try { return JSON.parse(localStorage.getItem(TAGS_KEY) || "{}")[id] || null; } catch { return null; }
+}
+function tagSet(id, tag) {
+  try {
+    const map = JSON.parse(localStorage.getItem(TAGS_KEY) || "{}");
+    if (tag) map[id] = tag; else delete map[id];
+    localStorage.setItem(TAGS_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+function yourCallCard(rep, res) {
+  const tag = tagGet(rep.id);
+  return `<div class="card">
+    <div class="sec-row"><h2 class="sec">Your call</h2><span class="sec-count">this device only</span></div>
+    <p class="note" style="margin:0 0 14px">A verdict is evidence, not an order. Record what you decided and it stays with this report here.</p>
+    <div class="row">
+      <button class="liquid-btn safe" id="markSafe" aria-pressed="${tag === "safe"}">Mark as safe</button>
+      <button class="liquid-btn scam" id="markScam" aria-pressed="${tag === "scam"}">Mark as scam</button>
+    </div>
+  </div>`;
+}
+
+// 4 + 8: a finding opens as a sheet that morphs out of the card it was tapped
+// in, while the page behind it recedes to 0.92 and dims.
+function wireFindingSheets(res) {
+  const open = (el) => {
+    const f = res.findings[Number(el.getAttribute("data-finding"))];
+    if (!f) return;
+    const w = (f.weight > 0 ? "+" : "") + f.weight;
+    M.openSheet({
+      fromEl: el,
+      titleHtml: esc(f.title),
+      html: `<div class="sheet-meta">weight ${w} · ${esc(f.category || "signal")} · ${esc(f.severity || "info")}</div>
+        <p class="sheet-detail">${esc(f.detail)}</p>
+        ${citeHtml(f.evidence)}`,
+    });
+  };
+  document.querySelectorAll("[data-finding]").forEach((el) => {
+    el.addEventListener("click", () => open(el));
+    el.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(el); }
+    });
+  });
+}
+
+function wireVerdictMotion(rep, res) {
+  M.rollNumber(document.querySelector('[data-roll="confidence"]'), lastNums.confidence ?? 0, res.confidence, { detents: [36, 61] });
+  M.rollNumber(document.querySelector('[data-roll="score"]'), lastNums.score ?? 0, res.score);
+  lastNums.confidence = res.confidence;
+  lastNums.score = res.score;
+  M.tilt(document.querySelector(".hero-card"));
+
+  const safe = document.getElementById("markSafe");
+  const scam = document.getElementById("markScam");
+  const sync = (tag) => {
+    safe.classList.toggle("filled", tag === "safe");
+    safe.setAttribute("aria-pressed", String(tag === "safe"));
+    scam.classList.toggle("filled", tag === "scam");
+    scam.setAttribute("aria-pressed", String(tag === "scam"));
+  };
+  sync(tagGet(rep.id));
+  M.liquidButton(safe, (on) => {
+    tagSet(rep.id, on ? "safe" : null);
+    sync(on ? "safe" : null);
+    toast(on ? "Marked safe on this device" : "Mark removed");
+  });
+  M.liquidButton(scam, (on) => {
+    tagSet(rep.id, on ? "scam" : null);
+    sync(on ? "scam" : null);
+    toast(on ? "Marked as scam on this device" : "Mark removed");
+  });
+
+  wireFindingSheets(res);
 }
 
 // ---------- Verdict ----------
 function renderVerdict() {
   const rep = state.report, res = rep.result;
   paint("verdict", `
-    <div class="card">${heroBlock(res)}</div>
+    <div class="card hero-card">${heroBlock(res)}</div>
+    ${yourCallCard(rep, res)}
     ${scamCard(res)}
     ${summaryCard(res)}
     ${signalsCard(res)}
@@ -641,6 +744,8 @@ function renderVerdict() {
       else { await navigator.clipboard.writeText(url); toast("Link copied"); }
     } catch { try { await navigator.clipboard.writeText(url); toast("Link copied"); } catch { toast(url); } }
   });
+
+  wireVerdictMotion(rep, res);
 }
 
 // ---------- Headers ----------
@@ -674,7 +779,7 @@ function renderHeaders() {
         <div class="dl-row"><div class="dl-k">Subject</div><div class="dl-v">${esc(p.subject || "—")}</div></div>
         <div class="dl-row"><div class="dl-k">Date</div><div class="dl-v">${esc(p.date || "—")}</div></div>
       </div>
-      ${idFindings.length ? `<div class="evidence" style="margin-top:12px;border-top:1px solid var(--line);padding-top:4px">${idFindings.map(findingHtml).join("")}</div>` : ""}
+      ${idFindings.length ? `<div class="evidence" style="margin-top:12px;border-top:1px solid var(--line);padding-top:4px">${idFindings.map((f) => findingHtml(f, res.findings.indexOf(f))).join("")}</div>` : ""}
     </div>
 
     <div class="card">
@@ -723,10 +828,40 @@ async function renderHistory() {
     <h1 class="title">History</h1>
     <p class="subtitle">${hist.length} past ${hist.length === 1 ? "analysis" : "analyses"}, kept in this browser only. Open any to revisit its report.</p>
     ${hist.length ? `<div class="card"><div class="hist">${rows}</div></div>` : emptyHtml("No analyses yet. Run one from the Intake screen.")}
+    ${hist.length ? `<div class="card">
+      <div class="sec-row"><h2 class="sec">Clear history</h2><span class="sec-count">${hist.length} saved</span></div>
+      <p class="note" style="margin:0 0 14px">Hold the button for a full second. Releasing early cancels, so a stray tap cannot wipe your saved analyses.</p>
+      <button class="btn hold-btn" id="clearHistory"><span>Hold to clear</span></button>
+    </div>` : ""}
   `);
-  document.querySelectorAll("[data-hid]").forEach((el) => el.addEventListener("click", async () => {
-    try { loadReport(el.getAttribute("data-hid")); go("/verdict"); } catch (e) { toast(e.message); }
+  document.querySelectorAll("[data-hid]").forEach((el) => el.addEventListener("click", () => {
+    const id = el.getAttribute("data-hid");
+    const rec = historyList().find((r) => r.id === id);
+    if (!rec) return toast("That report is no longer stored.");
+    const res = rec.result || {};
+    M.openSheet({
+      fromEl: el,
+      titleHtml: esc(rec.subject || res.parsed?.subject || "Saved analysis"),
+      html: `<div class="sheet-meta">${esc(rec.verdict || res.verdict || "")} · ${rec.confidence ?? res.confidence ?? ""}% · ${esc(fmtDate(rec.createdAt))}</div>
+        <p class="sheet-detail">${esc(rec.from || res.parsed?.from?.address || "sender not recorded")}</p>
+        <div class="row"><button class="btn primary grow" id="openHistReport"><span>Open the full report</span></button></div>`,
+      onMount: (sheet) => {
+        sheet.querySelector("#openHistReport").addEventListener("click", () => {
+          M.closeSheet();
+          try { loadReport(id); go("/verdict"); } catch (e) { toast(e.message); }
+        });
+      },
+    });
   }));
+
+  const clearBtn = document.getElementById("clearHistory");
+  M.holdToConfirm(clearBtn, () => {
+    try { localStorage.removeItem(HISTORY_KEY); } catch {}
+    try { sessionStorage.removeItem("pfd:lastId"); } catch {}
+    state.report = null;
+    toast("History cleared");
+    renderHistory();
+  });
 }
 
 // ---------- Shared-from-another-app (Web Share Target) ----------

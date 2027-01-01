@@ -132,10 +132,6 @@ a:hover { text-decoration: underline; }
 }
 .nav button:hover { color: var(--ink-2); }
 .nav button.active { color: var(--ink); }
-.nav button.active::after {
-  content: ""; position: absolute; left: 8px; right: 8px; bottom: 1px; height: 2px;
-  background: var(--accent); border-radius: 2px;
-}
 .nav button:disabled { color: color-mix(in srgb, var(--ink-3) 45%, transparent); cursor: default; }
 
 /* ---------- type ---------- */
@@ -452,3 +448,163 @@ h1.title { font-size: 27px; font-weight: 700; letter-spacing: -0.03em; line-heig
 }
 .scam-next .sn-k { font-size: 11.5px; font-weight: 600; letter-spacing: .04em; color: var(--ink-3); text-transform: uppercase; }
 .scam-next p { margin: 6px 0 0; font-size: 13.5px; line-height: 1.5; color: var(--ink); }
+
+/* ============================================================
+   Motion layer — ten interactions.
+   Everything here animates transform or opacity only, so it stays
+   compositor-only on a mid-range phone. Nothing changes layout, and
+   the whole block collapses to static states under reduced motion.
+   ============================================================ */
+
+/* 2. tab pill glide */
+.nav { position: sticky; }
+.nav-pill {
+  position: absolute; bottom: 6px; left: 0; height: 2px; border-radius: 2px;
+  background: var(--accent); pointer-events: none; opacity: 0;
+  transition: transform .3s cubic-bezier(.22,1.2,.36,1), width .3s cubic-bezier(.22,1.2,.36,1), opacity .18s ease;
+}
+
+/* 7. number roll */
+.num-roll { display: inline-flex; align-items: baseline; font-variant-numeric: tabular-nums; }
+.num-static { display: inline-block; }
+.dig { display: inline-block; height: 1em; overflow: hidden; line-height: 1; }
+.dig-col { display: block; will-change: transform; transition: transform .42s cubic-bezier(.2,.8,.2,1); }
+.dig-col > span { display: block; height: 1em; line-height: 1; }
+.hero-num { line-height: 1; }
+.hero-num .pct { margin-left: 2px; }
+
+/* 5. velocity tilt */
+.hero-card { transform-style: preserve-3d; will-change: transform; }
+
+/* 1. skeleton handoff */
+.sk { position: relative; }
+.sk-bar {
+  display: block; border-radius: 8px; margin: 9px 0;
+  background: linear-gradient(90deg, var(--line-2) 0%, var(--line) 45%, var(--line-2) 90%);
+  background-size: 220% 100%;
+  animation: sk-shimmer 1.15s linear infinite;
+}
+@keyframes sk-shimmer { to { background-position: -220% 0; } }
+.sk-hero { display: flex; flex-direction: column; align-items: center; padding: 22px 0 6px; }
+.sk-hero .sk-bar { margin: 7px 0; }
+.sk-scale { width: 62%; max-width: 300px; margin: 16px 0 2px; }
+.sk-scale .sk-bar { margin: 0; }
+.sk-scale-labels { width: 62%; max-width: 300px; display: flex; justify-content: space-between; }
+.sk-scale-labels .sk-bar { margin: 8px 0 0; }
+.sk-sec { margin: 4px 0 12px; }
+.sk-find { display: flex; gap: 13px; padding: 16px 0; border-top: 1px solid var(--line); }
+.sk-find:first-of-type { border-top: none; }
+.sk-dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 6px; flex: none; background: var(--line); }
+.sk-lines { flex: 1; }
+.sk-lines .sk-bar { margin: 6px 0; }
+.handoff { position: fixed; inset: 0; z-index: 60; background: var(--page); overflow: hidden; pointer-events: none; }
+.handoff .shell { margin: 0 auto; }
+.shell.fade-in { animation: fade-in .2s ease both; }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* 4 + 8. shared element sheet over a receding stack */
+.shell { transition: transform .34s cubic-bezier(.2,.8,.2,1); transform-origin: 50% 0; }
+.shell.recede { transform: scale(.92); }
+body.sheet-open { overflow: hidden; }
+.sheet-scrim {
+  position: fixed; inset: 0; z-index: 78; background: rgba(8,8,10,.46);
+  opacity: 0; transition: opacity .26s ease;
+}
+.sheet-scrim.on { opacity: 1; }
+.sheet {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 80;
+  margin: 0 auto; width: 100%; max-width: var(--col); max-height: 86vh; overflow: auto;
+  background: var(--surface); color: var(--ink);
+  border: 1px solid var(--line); border-bottom: none;
+  border-radius: 20px 20px 0 0; box-shadow: 0 -18px 48px -24px rgba(0,0,0,.55);
+  transform: translateY(100%); transition: transform .34s cubic-bezier(.2,.8,.2,1);
+  padding: 6px 20px 26px;
+}
+.sheet.in { transform: translateY(0); }
+.sheet-head { display: flex; align-items: center; gap: 12px; padding: 12px 0 8px; position: sticky; top: 0; background: var(--surface); }
+.sheet-head::before {
+  content: ""; position: absolute; top: 0; left: 50%; transform: translateX(-50%);
+  width: 38px; height: 4px; border-radius: 4px; background: var(--line);
+}
+.sheet-title { font-size: 15px; font-weight: 600; letter-spacing: -.015em; flex: 1; }
+.sheet-x {
+  appearance: none; border: 1px solid var(--line); background: transparent; color: var(--ink-2);
+  font-family: inherit; font-size: 12.5px; font-weight: 500; padding: 6px 12px;
+  border-radius: var(--r-pill); cursor: pointer;
+}
+.sheet-x:hover { color: var(--ink); border-color: var(--ink-3); }
+.sheet-body { padding-top: 6px; }
+.sheet-meta { font-size: 12.5px; color: var(--ink-3); margin-bottom: 10px; }
+.sheet-detail { font-size: 14px; line-height: 1.55; color: var(--ink-2); margin: 0 0 12px; }
+.morph-ghost { pointer-events: none; overflow: hidden; border-radius: var(--r-md); }
+
+/* 3. liquid heart */
+.liquid-btn {
+  position: relative; isolation: isolate; overflow: hidden;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 11px 18px; border-radius: var(--r-pill);
+  border: 1px solid var(--line); background: transparent; color: var(--ink-2);
+  font-family: inherit; font-size: 13.5px; font-weight: 500; letter-spacing: -.01em;
+  cursor: pointer; transition: color .2s ease, border-color .2s ease;
+}
+.liquid-btn::before {
+  content: ""; position: absolute; inset: 0; z-index: -1;
+  background: var(--fill, var(--cite-bg));
+  transform: translateY(101%);
+  transition: transform .42s cubic-bezier(.34,1.56,.64,1);
+}
+.liquid-btn.safe { --fill: var(--clean-soft); --fill-ink: var(--clean); }
+.liquid-btn.scam { --fill: var(--phish-soft); --fill-ink: var(--phish); }
+.liquid-btn.filled { color: var(--fill-ink); border-color: color-mix(in srgb, var(--fill-ink) 34%, transparent); }
+.liquid-btn.filled::before { transform: translateY(0); }
+.liquid-btn.pour::before { animation: liquid-pour .52s cubic-bezier(.34,1.56,.64,1); }
+@keyframes liquid-pour {
+  0%   { transform: translateY(101%); }
+  72%  { transform: translateY(-7%); }
+  100% { transform: translateY(0); }
+}
+
+/* 9. hold to confirm */
+.hold-btn { position: relative; overflow: hidden; }
+.hold-btn .hold-fill {
+  position: absolute; left: 0; bottom: 0; width: 100%; height: 100%;
+  transform: scaleX(0); transform-origin: left center;
+  background: color-mix(in srgb, var(--phish) 26%, transparent);
+  pointer-events: none;
+}
+.hold-btn.holding { border-color: var(--phish); color: var(--phish); }
+
+/* 10. button to progress */
+.btn.busy { pointer-events: none; }
+.btn-arc {
+  width: 15px; height: 15px; flex: none; border-radius: 50%;
+  border: 2px solid color-mix(in srgb, currentColor 24%, transparent);
+  border-top-color: currentColor;
+  animation: spin .7s linear infinite;
+}
+.btn-icon-out { display: none; }
+.btn.done { background: var(--clean-soft); color: var(--clean); border-color: transparent; }
+.btn-check {
+  width: 16px; height: 16px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 2.1;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.btn-check path { stroke-dasharray: 26; stroke-dashoffset: 26; animation: draw-check .26s ease forwards; }
+@keyframes draw-check { to { stroke-dashoffset: 0; } }
+
+/* the static path: same screens, same states, no motion */
+@media (prefers-reduced-motion: reduce) {
+  .nav-pill, .dig-col, .shell, .sheet, .sheet-scrim, .liquid-btn::before, .hero-card { transition: none !important; }
+  .sk-bar { animation: none; background: var(--line-2); }
+  .liquid-btn.pour::before { animation: none; transform: translateY(0); }
+  .btn-arc { animation: none; border-top-color: color-mix(in srgb, currentColor 24%, transparent); }
+  .btn-check path { animation: none; stroke-dashoffset: 0; }
+  .shell.fade-in { animation: none; }
+  .handoff { display: none; }
+  html { scroll-behavior: auto !important; }
+}
+
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
