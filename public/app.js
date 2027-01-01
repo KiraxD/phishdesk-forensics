@@ -1,0 +1,547 @@
+// app.js — Phishing Forensics Desk (presentation layer).
+// One router + one component set serve both design directions:
+//   "/"  and "/<screen>"       → Direction B (premium dark), the default
+//   "/b" and "/b/<screen>"     → Direction A (clean light)
+//   "/r/<id>" and "/b/r/<id>"  → read-only shared report in each direction.
+// The directions differ only by CSS tokens (set via a class on #root) and a few
+// layout details — all logic, data, and markup are shared.
+
+const root = document.getElementById("root");
+const toastEl = document.getElementById("toast");
+const themeMeta = document.getElementById("themeColor");
+
+const state = { report: null, direction: "b" };
+
+// ---------- helpers ----------
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmtDate = (iso) => { try { return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) + " · " + new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }); } catch { return iso; } };
+
+function toast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.add("show");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => toastEl.classList.remove("show"), 2200);
+}
+
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  const ct = r.headers.get("content-type") || "";
+  const data = ct.includes("json") ? await r.json() : await r.text();
+  if (!r.ok) throw new Error((data && data.error) || `Request failed (${r.status})`);
+  return data;
+}
+
+// minimal flat line icons (no fills, no glow)
+const I = {
+  shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5.5c0 4.3-2.9 7.9-7 9-4.1-1.1-7-4.7-7-9V6l7-3z"/><path d="M9.3 12l1.9 1.9 3.5-3.8"/></svg>',
+  upload: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V5M8.5 8.5L12 5l3.5 3.5"/><path d="M5 15v3a1 1 0 001 1h12a1 1 0 001-1v-3"/></svg>',
+  arrow: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
+  search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>',
+  share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v7a1 1 0 001 1h14a1 1 0 001-1v-7"/><path d="M12 15V4M8.5 7.5L12 4l3.5 3.5"/></svg>',
+  mail: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M4 7l8 6 8-6"/></svg>',
+  link: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 15l6-6"/><path d="M11 6l1-1a4 4 0 015.6 5.6l-2 2"/><path d="M13 18l-1 1A4 4 0 016.4 13.4l2-2"/></svg>',
+};
+
+const TABS = [
+  { key: "intake", route: "/", label: "Intake" },
+  { key: "verdict", route: "/verdict", label: "Verdict", needsReport: true },
+  { key: "headers", route: "/analysis", label: "Headers", needsReport: true },
+  { key: "links", route: "/links", label: "Links", needsReport: true },
+  { key: "history", route: "/history", label: "History" },
+];
+
+// ---------- routing ----------
+function parseLocation() {
+  const path = location.pathname;
+  const direction = path === "/b" || path.startsWith("/b/") ? "a" : "b";
+  let inner = direction === "a" ? path.slice(2) || "/" : path;
+  if (inner === "") inner = "/";
+  return { direction, inner };
+}
+const base = (dir) => (dir === "a" ? "/b" : "");
+
+function go(route, replace = false) {
+  const target = route === "/" ? base(state.direction) || "/" : base(state.direction) + route;
+  if (replace) history.replaceState({}, "", target);
+  else history.pushState({}, "", target);
+  render();
+}
+
+window.addEventListener("popstate", render);
+document.addEventListener("click", (e) => {
+  const nav = e.target.closest("[data-go]");
+  if (nav && !nav.hasAttribute("disabled")) { e.preventDefault(); go(nav.getAttribute("data-go")); return; }
+  const sw = e.target.closest("[data-switch]");
+  if (sw) {
+    e.preventDefault();
+    const { direction, inner } = parseLocation();
+    const other = direction === "b" ? "a" : "b";
+    const target = inner === "/" ? (base(other) || "/") : base(other) + inner;
+    history.pushState({}, "", target);
+    render();
+  }
+});
+
+// ---------- chrome ----------
+function chrome(active, { showNav = true, report = false } = {}) {
+  const dir = state.direction;
+  const other = dir === "b" ? "View light" : "View dark";
+  const navHtml = showNav ? `<nav class="nav">${TABS.map((t) => {
+    const disabled = t.needsReport && !state.report;
+    return `<button data-go="${t.route}" class="${active === t.key ? "active" : ""}" ${disabled ? "disabled" : ""}>${t.label}</button>`;
+  }).join("")}</nav>` : "";
+  return `
+    <div class="topbar">
+      <a class="mark" data-go="/" aria-label="Phishing Forensics Desk home">${I.shield}</a>
+      <div class="brand-text">
+        <a class="brand-name" data-go="/" style="color:inherit">Phishing Forensics Desk</a>
+        <span class="brand-tag">Explainable email forensics</span>
+      </div>
+      <span class="sp"></span>
+      <a class="dir-toggle" href="#" data-switch>${other}</a>
+    </div>
+    ${navHtml}
+  `;
+}
+
+function paint(active, bodyHtml, opts) {
+  // The direction class goes on <body> (so its themed background resolves) and
+  // on #root (so the token overrides also apply to the subtree + the toast).
+  const cls = state.direction === "b" ? "dir-b" : "";
+  document.body.className = cls;
+  root.className = cls;
+  themeMeta.setAttribute("content", state.direction === "b" ? "#121214" : "#f4f3f0");
+  root.innerHTML = `<div class="shell">${chrome(active, opts)}${bodyHtml}</div>`;
+  window.scrollTo(0, 0);
+}
+
+async function render() {
+  const { direction, inner } = parseLocation();
+  state.direction = direction;
+
+  const reportMatch = inner.match(/^\/r\/(.+)$/);
+  if (reportMatch) return renderReport(reportMatch[1]);
+
+  let active = "intake";
+  if (inner === "/analysis") active = "headers";
+  else if (inner === "/links") active = "links";
+  else if (inner === "/verdict") active = "verdict";
+  else if (inner === "/history") active = "history";
+
+  if (["verdict", "headers", "links"].includes(active) && !state.report) {
+    const stored = sessionStorage.getItem("pfd:lastId");
+    if (stored) { try { await loadReport(stored); } catch {} }
+    if (!state.report) return go("/", true);
+  }
+
+  if (active === "intake") renderIntake();
+  else if (active === "verdict") renderVerdict();
+  else if (active === "headers") renderHeaders();
+  else if (active === "links") renderLinks();
+  else if (active === "history") renderHistory();
+}
+
+async function loadReport(id) {
+  const r = await api(`/api/report/${encodeURIComponent(id)}`);
+  state.report = r;
+  sessionStorage.setItem("pfd:lastId", id);
+}
+
+// ---------- shared components ----------
+function mdToHtml(md) {
+  const lines = String(md || "").split("\n");
+  let html = "", inList = false;
+  for (let line of lines) {
+    line = esc(line).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/`(.+?)`/g, "<code>$1</code>");
+    if (/^\s*-\s+/.test(line)) { if (!inList) { html += "<ul>"; inList = true; } html += `<li>${line.replace(/^\s*-\s+/, "")}</li>`; }
+    else { if (inList) { html += "</ul>"; inList = false; } if (line.trim()) html += `<p>${line}</p>`; }
+  }
+  if (inList) html += "</ul>";
+  return html;
+}
+
+function verdictLabel(v) { return v === "phishing" ? "Likely phishing" : v === "suspicious" ? "Suspicious" : "Looks clean"; }
+
+function heroBlock(res) {
+  const v = res.verdict;
+  const lo = -40, hi = 120;
+  const pos = Math.max(2, Math.min(98, ((res.score - lo) / (hi - lo)) * 100));
+  return `<div class="hero">
+    <div class="hero-num">${res.confidence}%</div>
+    <div class="hero-conf">confidence</div>
+    <div class="hero-label ${v}">${verdictLabel(v)}</div>
+    <div class="hero-sub">Weighted score ${res.score} · ${res.findings.length} signals examined</div>
+    <div class="scale">
+      <div class="scale-track">
+        <div class="scale-seg clean" style="width:36%"></div>
+        <div class="scale-seg susp" style="width:25%"></div>
+        <div class="scale-seg phish" style="width:39%"></div>
+        <div class="scale-dot" style="left:${pos.toFixed(1)}%"></div>
+      </div>
+      <div class="scale-labels"><span>Clean</span><span>Suspicious</span><span>Phishing</span></div>
+    </div>
+  </div>`;
+}
+
+function citeHtml(ev) {
+  if (!ev) return "";
+  let ref = "";
+  if (ev.kind === "header") ref = `${esc(ev.header)} · line ${ev.line}${ev.endLine && ev.endLine !== ev.line ? "–" + ev.endLine : ""}`;
+  else if (ev.kind === "url") ref = `Extracted URL${ev.note ? " · " + esc(ev.note) : ""}`;
+  else if (ev.kind === "attachment") ref = `Attachment${ev.line ? " · line " + ev.line : ""}`;
+  else if (ev.kind === "text") ref = "Message body";
+  const body = esc(ev.ref && ev.kind === "url" ? ev.text + "\n↳ " + ev.ref : ev.text || ev.ref || "");
+  return `<div class="cite"><div class="cite-ref">${ref}</div><code class="cite-code">${body}</code></div>`;
+}
+
+function findingHtml(f) {
+  const dot = f.weight < 0 ? "good" : (["critical", "high"].includes(f.severity) ? "risk" : "risk med");
+  const w = (f.weight > 0 ? "+" : "") + f.weight;
+  return `<div class="finding">
+    <span class="finding-dot ${dot}"></span>
+    <div class="finding-body">
+      <div class="finding-head"><span class="finding-title">${esc(f.title)}</span><span class="finding-weight">${w}</span></div>
+      <div class="finding-detail">${esc(f.detail)}</div>
+      ${citeHtml(f.evidence)}
+    </div>
+  </div>`;
+}
+
+function evidenceCard(res) {
+  return `<div class="card">
+    <div class="sec-row"><h2 class="sec">Evidence chain</h2><span class="sec-count">${res.findings.length} findings</span></div>
+    <p class="tiny" style="margin:-6px 0 8px">Each observation carries a fixed weight that sums to the score — and cites the exact header line or artifact behind it.</p>
+    <div class="evidence">${res.findings.map(findingHtml).join("")}</div>
+  </div>`;
+}
+
+function authHtml(auth) {
+  const cell = (m, info) => {
+    const o = info?.outcome || "none"; let cls = "none";
+    if (o === "pass") cls = "pass"; else if (["fail", "hardfail", "reject", "permerror"].includes(o)) cls = "fail";
+    else if (["softfail", "neutral", "quarantine", "temperror"].includes(o)) cls = "warn";
+    const label = o === "none" ? "Not present" : o;
+    return `<div class="auth-cell ${cls}"><div class="a-m">${m}</div><div class="a-o">${esc(label)}</div><div class="a-d">${esc(info?.domain || "—")}</div></div>`;
+  };
+  return `<div class="auth">${cell("SPF", auth.spf)}${cell("DKIM", auth.dkim)}${cell("DMARC", auth.dmarc)}</div>`;
+}
+
+function dlRow(k, obj) {
+  if (!obj) return `<div class="dl-row"><div class="dl-k">${k}</div><div class="dl-v empty">Not present</div></div>`;
+  const addr = obj.address ? `${obj.display ? esc(obj.display) + " " : ""}&lt;${esc(obj.address)}&gt;` : esc(obj.display || "—");
+  return `<div class="dl-row"><div class="dl-k">${k}</div><div class="dl-v">${addr}${obj.header?.line ? ` <span class="ln">line ${obj.header.line}</span>` : ""}</div></div>`;
+}
+
+function linkItemHtml(l) {
+  const labels = {
+    "lookalike": ["risk", "Lookalike domain"], "punycode": ["risk", "Punycode"],
+    "ip-literal": ["risk", "IP-literal host"], "text-mismatch": ["risk", "Text ≠ destination"],
+    "shortener": ["warn", "URL shortener"],
+  };
+  const tags = l.flags.length
+    ? l.flags.map((f) => { const [c, t] = labels[f] || ["", f]; return `<span class="tag ${c}">${esc(t)}</span>`; }).join("")
+    : `<span class="tag ok">No structural flags</span>`;
+  let redir = "";
+  const r = l.redirect;
+  if (r && !r.skipped && (r.chain || []).length) {
+    const steps = r.chain.map((s) => {
+      const cls = s.error ? "err" : (s.status >= 300 && s.status < 400 ? "" : "ok");
+      return `<div class="redir-step"><span class="code ${cls}">${s.error ? "err" : s.status}</span><span>${esc(s.url)}${s.location ? " → " + esc(s.location) : ""}${s.error ? " (" + esc(s.error) + ")" : ""}</span></div>`;
+    }).join("");
+    redir = `<div class="detailblock"><div class="d-h">Redirect chain · ${r.hops || r.chain.length} hop(s)${r.finalHost ? " · ends at " + esc(r.finalHost) : ""}</div>${steps}</div>`;
+  } else if (r && r.skipped) {
+    redir = `<div class="detailblock"><div class="d-h">Redirect check</div><div class="redir-step"><span>${esc(r.error || "not fetched")}</span></div></div>`;
+  }
+  let rdap = "";
+  const d = l.rdap;
+  if (d && d.created) {
+    const young = typeof d.ageDays === "number" && d.ageDays <= 90;
+    rdap = `<div class="rdap-line">Domain <b>${esc(l.registrable)}</b> registered <b>${esc(d.created.slice(0, 10))}</b> · <b style="color:var(--${young ? "susp" : "clean"})">${d.ageDays} days old</b>${d.registrar ? " · " + esc(d.registrar) : ""}</div>`;
+  } else if (d && d.skipped) {
+    rdap = `<div class="rdap-line muted">Domain age not looked up (${esc(d.error || "reserved domain")}).</div>`;
+  } else if (d && d.error) {
+    rdap = `<div class="rdap-line muted">RDAP ${esc(l.registrable)}: ${esc(d.error)}</div>`;
+  }
+  return `<div class="item">
+    <div class="item-host">${esc(l.host || "(no host)")}</div>
+    <div class="item-url">${l.source === "html" ? "“" + esc(l.text) + "” → " : ""}${esc(l.url)}</div>
+    <div class="tags">${tags}</div>
+    ${redir}${rdap}
+  </div>`;
+}
+
+function attachmentItemHtml(a) {
+  const risky = a.flags.some((f) => ["executable", "double-extension", "rtl-override", "macro-enabled"].includes(f));
+  const nice = { "executable": "Executable", "double-extension": "Double extension", "macro-enabled": "Macro-enabled", "rtl-override": "Right-to-left override" };
+  const tags = a.flags.length
+    ? a.flags.map((f) => `<span class="tag ${risky ? "risk" : "warn"}">${esc(nice[f] || f)}</span>`).join("")
+    : `<span class="tag ok">No risky traits</span>`;
+  return `<div class="item"><div class="item-host">${esc(a.name)}</div><div class="item-url">${esc(a.contentType || "unknown type")} · line ${a.line}</div><div class="tags">${tags}</div></div>`;
+}
+
+function emptyHtml(msg) {
+  return `<div class="empty"><div class="e-ic">${I.mail}</div><p>${esc(msg)}</p></div>`;
+}
+
+// ---------- Intake ----------
+function renderIntake() {
+  paint("intake", `
+    <p class="eyebrow">Forensic intake</p>
+    <h1 class="title">Read a suspect email like an analyst.</h1>
+    <p class="subtitle">Paste a raw email, drop an <code>.eml</code>, or try a sample. You get an explainable verdict where every finding cites the exact header line it came from.</p>
+
+    <div class="intake-2col">
+      <div class="card stack">
+        <h2 class="sec">Paste the raw email</h2>
+        <textarea class="field" id="raw" placeholder="Return-Path: <...>
+Received: from ...
+Authentication-Results: ...
+From: ...
+Subject: ...
+
+(message body)"></textarea>
+        <div class="row">
+          <button class="btn primary grow" id="analyzeBtn">${I.search}<span>Analyze</span></button>
+          <button class="btn" id="clearBtn">Clear</button>
+        </div>
+        <label class="drop" id="drop" for="file">
+          <span class="di">${I.upload}</span>
+          <span><strong>Drop a .eml file</strong> or tap to browse</span>
+          <input type="file" id="file" accept=".eml,.txt,message/rfc822,text/plain" hidden />
+        </label>
+      </div>
+
+      <div>
+        <div class="card">
+          <h2 class="sec" style="margin-bottom:6px">Try a sample</h2>
+          <div class="samples" id="samples"><p class="tiny" style="padding:12px 0">Loading…</p></div>
+        </div>
+        <div class="card flat">
+          <h2 class="sec" style="margin-bottom:12px">How the verdict works</h2>
+          <p class="note">Authentication (SPF, DKIM, DMARC), sender and reply-path alignment, lookalike domains, link structure, domain age, attachment types and pressure language each carry a fixed weight. The weights sum to a score that maps to clean, suspicious, or phishing — and every finding links back to its source.</p>
+          <p class="note">No email is ever sent and no address in the message is contacted. Only links found in the message are checked, with a short timeout, and the samples use <code>.example</code> domains so nothing real is touched.</p>
+        </div>
+      </div>
+    </div>
+  `);
+
+  const rawEl = document.getElementById("raw");
+  document.getElementById("analyzeBtn").addEventListener("click", () => runAnalyze(rawEl.value));
+  document.getElementById("clearBtn").addEventListener("click", () => { rawEl.value = ""; rawEl.focus(); });
+
+  const fileEl = document.getElementById("file");
+  const drop = document.getElementById("drop");
+  fileEl.addEventListener("change", () => { if (fileEl.files[0]) readFile(fileEl.files[0], rawEl); });
+  ["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("drag"); }));
+  ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("drag"); }));
+  drop.addEventListener("drop", (e) => { const f = e.dataTransfer.files[0]; if (f) readFile(f, rawEl); });
+
+  loadSamples();
+}
+
+function readFile(file, rawEl) {
+  if (file.size > 4_000_000) return toast("File too large (4MB max)");
+  const reader = new FileReader();
+  reader.onload = () => { rawEl.value = reader.result; toast(`Loaded ${file.name}`); rawEl.focus(); };
+  reader.readAsText(file);
+}
+
+async function loadSamples() {
+  const el = document.getElementById("samples");
+  try {
+    const samples = await api("/api/samples");
+    const dotColor = { phishing: "var(--phish)", suspicious: "var(--susp)", clean: "var(--clean)" };
+    el.innerHTML = samples.map((s) => `
+      <button class="sample" data-sample="${esc(s.key)}">
+        <span class="swatch" style="background:${dotColor[s.expected] || "var(--ink-3)"}"></span>
+        <span class="s-body"><span class="s-name">${esc(s.name)}</span><span class="s-blurb">${esc(s.blurb)}</span></span>
+        <span class="s-go">${I.arrow}</span>
+      </button>`).join("");
+    el.querySelectorAll("[data-sample]").forEach((b) => b.addEventListener("click", async () => {
+      try { const s = await api(`/api/sample/${b.getAttribute("data-sample")}`); runAnalyze(s.raw); }
+      catch (e) { toast(e.message); }
+    }));
+  } catch (e) {
+    el.innerHTML = `<p class="tiny">Could not load samples: ${esc(e.message)}</p>`;
+  }
+}
+
+async function runAnalyze(raw) {
+  raw = (raw || "").trim();
+  if (!raw) return toast("Paste an email first");
+  showLoader();
+  try {
+    const data = await api("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ raw }) });
+    state.report = { id: data.id, createdAt: data.createdAt, result: data.result, enriched: data.enriched };
+    sessionStorage.setItem("pfd:lastId", state.report.id);
+    go("/verdict");
+  } catch (e) { toast(e.message); render(); }
+}
+
+function showLoader() {
+  paint("intake", `<div class="card"><div class="loader">
+    <div class="spinner"></div>
+    <div class="l-step" id="lstep">Parsing headers…</div>
+    <div class="l-sub">Checking authentication, links and domains. Live link checks use a short timeout.</div>
+  </div></div>`, { showNav: true });
+  const steps = ["Parsing headers…", "Evaluating SPF, DKIM and DMARC…", "Checking sender alignment…", "Following links and redirects…", "Looking up domain age…", "Weighing the evidence…"];
+  let i = 0; const el = document.getElementById("lstep");
+  showLoader._t = setInterval(() => { i = (i + 1) % steps.length; if (el) el.textContent = steps[i]; }, 850);
+  window.addEventListener("popstate", () => clearInterval(showLoader._t), { once: true });
+}
+
+// ---------- Verdict ----------
+function renderVerdict() {
+  const rep = state.report, res = rep.result;
+  paint("verdict", `
+    <div class="card">${heroBlock(res)}</div>
+    <div class="card">
+      <h2 class="sec" style="margin-bottom:12px">What this means</h2>
+      <div class="prose">${mdToHtml(res.explanation)}</div>
+    </div>
+    <div class="jump">
+      <button class="btn" data-go="/analysis">Headers &amp; auth</button>
+      <button class="btn" data-go="/links">Links &amp; files</button>
+    </div>
+    <div style="height:16px"></div>
+    ${evidenceCard(res)}
+    <div class="card">
+      <h2 class="sec" style="margin-bottom:6px">Share this report</h2>
+      <p class="note" style="margin-bottom:14px">Anyone with the link can open a read-only copy of this analysis.</p>
+      <div class="row">
+        <button class="btn primary grow" id="shareBtn">${I.share}<span>Copy link</span></button>
+        <a class="btn" id="openReport" href="${base(state.direction)}/r/${esc(rep.id)}" target="_blank" rel="noopener">Open report</a>
+      </div>
+    </div>
+  `);
+  document.getElementById("shareBtn").addEventListener("click", async () => {
+    const url = `${location.origin}${base(state.direction)}/r/${rep.id}`;
+    try {
+      if (navigator.share) await navigator.share({ title: "Phishing forensic report", url });
+      else { await navigator.clipboard.writeText(url); toast("Link copied"); }
+    } catch { try { await navigator.clipboard.writeText(url); toast("Link copied"); } catch { toast(url); } }
+  });
+}
+
+// ---------- Headers ----------
+function renderHeaders() {
+  const res = state.report.result, p = res.parsed;
+  const idFindings = res.findings.filter((f) => f.category === "identity");
+  const hops = p.received.map((h) => `
+    <div class="chain-hop">
+      <div class="chain-main">${h.from ? `from <b>${esc(h.from)}</b>` : "(local handoff)"} ${h.ip ? `· ${esc(h.ip)}` : ""}</div>
+      <div class="chain-sub">${[h.by ? "by " + esc(h.by) : "", h.with ? esc(h.with) : "", h.date ? esc(h.date) : "", h.header?.line ? "line " + h.header.line : ""].filter(Boolean).join(" · ")}</div>
+    </div>`).join("");
+
+  paint("headers", `
+    <p class="eyebrow">Parsed message</p>
+    <h1 class="title">Headers &amp; authentication</h1>
+    <p class="subtitle">Folded headers are unfolded and every value is tied to its raw line number. ${p.headerCount} headers parsed.</p>
+
+    <div class="card">
+      <h2 class="sec" style="margin-bottom:14px">Authentication</h2>
+      ${authHtml(p.auth)}
+      ${p.authHeaders.length ? `<div class="subnote">Source · Authentication-Results, line ${p.authHeaders[0].line}</div><code class="cite-code" style="margin-top:8px">${esc(p.authHeaders[0].text)}</code>` : `<p class="subnote">No Authentication-Results header present, so SPF/DKIM/DMARC could not be read from the message.</p>`}
+    </div>
+
+    <div class="card">
+      <h2 class="sec" style="margin-bottom:8px">Identity</h2>
+      <div class="dl">
+        ${dlRow("From", p.from)}
+        ${dlRow("Reply-To", p.replyTo)}
+        ${dlRow("Return-Path", p.returnPath)}
+        <div class="dl-row"><div class="dl-k">To</div><div class="dl-v">${p.to.length ? p.to.map((a) => esc(a.address)).join(", ") : "—"}</div></div>
+        <div class="dl-row"><div class="dl-k">Subject</div><div class="dl-v">${esc(p.subject || "—")}</div></div>
+        <div class="dl-row"><div class="dl-k">Date</div><div class="dl-v">${esc(p.date || "—")}</div></div>
+      </div>
+      ${idFindings.length ? `<div class="evidence" style="margin-top:12px;border-top:1px solid var(--line);padding-top:4px">${idFindings.map(findingHtml).join("")}</div>` : ""}
+    </div>
+
+    <div class="card">
+      <div class="sec-row"><h2 class="sec">Received chain</h2><span class="sec-count">${p.received.length} hop${p.received.length !== 1 ? "s" : ""}</span></div>
+      ${p.received.length ? `<div class="chain">${hops}</div>` : `<p class="tiny">No Received headers.</p>`}
+    </div>
+
+    <div class="card">
+      <h2 class="sec" style="margin-bottom:12px">All headers</h2>
+      <div class="rawblock">${res.headers.map((h) => `<span class="ln">${String(h.line).padStart(2, " ")}</span>  ${esc(h.name)}: ${esc(h.value).slice(0, 280)}`).join("\n")}</div>
+    </div>
+  `);
+}
+
+// ---------- Links ----------
+function renderLinks() {
+  const res = state.report.result, links = res.links, atts = res.attachments;
+  paint("links", `
+    <p class="eyebrow">Extracted artifacts</p>
+    <h1 class="title">Links &amp; attachments</h1>
+    <p class="subtitle">Each URL is classified for structural risk; those that resolve are followed through their redirects and aged by registration date.</p>
+
+    <div class="card">
+      <div class="sec-row"><h2 class="sec">Links</h2><span class="sec-count">${links.length}</span></div>
+      ${links.length ? `<div class="list">${links.map(linkItemHtml).join("")}</div>` : emptyHtml("No URLs found in this message.")}
+    </div>
+    <div class="card">
+      <div class="sec-row"><h2 class="sec">Attachments</h2><span class="sec-count">${atts.length}</span></div>
+      ${atts.length ? `<div class="list">${atts.map(attachmentItemHtml).join("")}</div>` : emptyHtml("No attachments declared in this message.")}
+    </div>
+  `);
+}
+
+// ---------- History ----------
+async function renderHistory() {
+  paint("history", `<p class="eyebrow">Saved analyses</p><h1 class="title">History</h1><div class="card"><p class="tiny">Loading…</p></div>`);
+  let hist = [];
+  try { hist = await api("/api/history"); } catch (e) {
+    return paint("history", `<p class="eyebrow">Saved analyses</p><h1 class="title">History</h1><div class="card"><p class="tiny">${esc(e.message)}</p></div>`);
+  }
+  const rows = hist.map((h) => `
+    <button class="hist-item" data-hid="${esc(h.id)}">
+      <span class="hist-dot ${h.verdict}"></span>
+      <span class="hist-body"><span class="hist-subj">${esc(h.subject)}</span><span class="hist-meta">${esc(h.from)} · ${fmtDate(h.createdAt)}</span></span>
+      <span class="hist-verdict">${esc(h.verdict)} · ${h.confidence}%</span>
+    </button>`).join("");
+  paint("history", `
+    <p class="eyebrow">Saved analyses</p>
+    <h1 class="title">History</h1>
+    <p class="subtitle">${hist.length} past ${hist.length === 1 ? "analysis" : "analyses"}. Open any to revisit its report.</p>
+    ${hist.length ? `<div class="card"><div class="hist">${rows}</div></div>` : emptyHtml("No analyses yet. Run one from the Intake screen.")}
+  `);
+  document.querySelectorAll("[data-hid]").forEach((el) => el.addEventListener("click", async () => {
+    try { await loadReport(el.getAttribute("data-hid")); go("/verdict"); } catch (e) { toast(e.message); }
+  }));
+}
+
+// ---------- Report (read-only, shared) ----------
+async function renderReport(id) {
+  state.direction = parseLocation().direction;
+  paint("", `<div class="card"><div class="loader"><div class="spinner"></div><div class="l-step">Loading report…</div></div></div>`, { showNav: false });
+  let rep;
+  try { rep = await api(`/api/report/${encodeURIComponent(id)}`); }
+  catch {
+    return paint("", `${emptyHtml("This report was not found. It may have been deleted.")}<div class="row" style="justify-content:center"><a class="btn" data-go="/">Analyze an email</a></div>`, { showNav: false });
+  }
+  const res = rep.result, p = res.parsed;
+  document.title = `${verdictLabel(res.verdict)} · ${res.confidence}% — Forensic report`;
+  paint("", `
+    <div class="ribbon"><span class="r-dot"></span> Shared report · read-only · ${esc(fmtDate(rep.createdAt))}</div>
+    <div class="card">${heroBlock(res)}</div>
+    <div class="card">
+      <h2 class="sec" style="margin-bottom:8px">Sender</h2>
+      <div class="dl">${dlRow("From", p.from)}${dlRow("Reply-To", p.replyTo)}${dlRow("Return-Path", p.returnPath)}
+        <div class="dl-row"><div class="dl-k">Subject</div><div class="dl-v">${esc(p.subject || "—")}</div></div></div>
+    </div>
+    <div class="card"><h2 class="sec" style="margin-bottom:14px">Authentication</h2>${authHtml(p.auth)}</div>
+    <div class="card"><h2 class="sec" style="margin-bottom:12px">What this means</h2><div class="prose">${mdToHtml(res.explanation)}</div></div>
+    ${evidenceCard(res)}
+    ${res.links.length ? `<div class="card"><div class="sec-row"><h2 class="sec">Links</h2><span class="sec-count">${res.links.length}</span></div><div class="list">${res.links.map(linkItemHtml).join("")}</div></div>` : ""}
+    ${res.attachments.length ? `<div class="card"><div class="sec-row"><h2 class="sec">Attachments</h2><span class="sec-count">${res.attachments.length}</span></div><div class="list">${res.attachments.map(attachmentItemHtml).join("")}</div></div>` : ""}
+    <div class="footer">Generated by Phishing Forensics Desk · <a data-go="/">Analyze your own email</a></div>
+  `, { showNav: false });
+}
+
+// ---------- service worker + boot ----------
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+}
+render();
