@@ -18,12 +18,13 @@ identity, transport, links, attachments, what the message asks for, encoding,
 formatting, a bundled indicator list and per-device sender history — see
 [`docs/SIGNALS.md`](docs/SIGNALS.md).
 
-**Live: <https://phishdesk-forensics.vercel.app>** — deployed from this repo's
-`main` branch on Vercel. The hosted copy analyses in your browser, so it uploads
-nothing either; the only request the page makes is for its own files.
+**Deploy target: Vercel, from this repo's `main` branch.** The configuration is
+in `vercel.json`, so importing the repository is the whole setup (see *Deploy*).
+The hosted copy analyses in your browser, so it uploads nothing either; the only
+request the page makes is for its own files.
 
 ```
-$ curl -s https://phishdesk-forensics.vercel.app/api/health
+$ curl -s https://<your-deployment>/api/health
 {"ok":true,"time":"2027-01-02T00:20:11.402Z","version":"1.2.0"}
 ```
 
@@ -251,9 +252,12 @@ ignored by git.
 
 The repository is the source of truth: a push to `main` deploys production.
 
-### Vercel (how the live copy runs)
+### Vercel
 
-`vercel.json` describes everything, so importing the repo is the whole setup:
+`vercel.json` describes everything, so importing the repo is the whole setup.
+The GitHub connection on the Vercel account is not linked yet, so the first
+import is a manual step in the dashboard (Add New → Project → Import the
+repository); after that every push to `main` deploys production.
 
 | Piece | How |
 | --- | --- |
