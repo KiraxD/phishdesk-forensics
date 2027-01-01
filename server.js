@@ -11,7 +11,19 @@
 
 import express from "express";
 import path from "node:path";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+
+// The version comes from package.json, not from npm_package_version: a host that
+// starts the app with `node server.js` never sets that variable, so the health
+// endpoint would otherwise report a hardcoded string instead of what is deployed.
+const VERSION = (() => {
+  try {
+    return JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).version || "0.0.0";
+  } catch {
+    return "0.0.0";
+  }
+})();
 
 import { config } from "./lib/config.js";
 import { analyze } from "./core/analyzer.js";
@@ -93,7 +105,7 @@ const api = express.Router();
 api.use(rateLimit(config.rateLimit));
 
 api.get("/health", (_req, res) =>
-  res.json({ ok: true, time: new Date().toISOString(), version: process.env.npm_package_version || "1.1.0" })
+  res.json({ ok: true, time: new Date().toISOString(), version: VERSION })
 );
 
 api.get("/samples", (_req, res) => {
