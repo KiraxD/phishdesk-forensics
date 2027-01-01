@@ -1,0 +1,30 @@
+Return-Path: <bounce@mail-delivery92.example>
+Received: from mx.corp.example (mx.corp.example [203.0.113.10])
+	by inbox.example with ESMTPS id 4F2A1
+	for <roychoudhury.124@gmail.com>; Tue, 16 Dec 2026 02:14:55 +0530
+Received: from webmailer.paypa1-secure.example (localhost [127.0.0.1])
+	by mail-delivery92.example with local id 9981; Tue, 16 Dec 2026 02:14:54 +0530
+Authentication-Results: mx.corp.example;
+	spf=fail smtp.mailfrom=mail-delivery92.example;
+	dkim=fail header.d=paypa1-secure.example;
+	dmarc=fail header.from=paypa1-secure.example
+Received-SPF: fail (corp.example: domain of mail-delivery92.example does not
+	designate 203.0.113.42 as permitted sender) client-ip=203.0.113.42
+From: "PayPal Service" <no-reply@paypa1-secure.example>
+Reply-To: "PayPal Support" <recover-team@gmx-mailbox.example>
+To: Reshob Roychoudhury <roychoudhury.124@gmail.com>
+Subject: Urgent: Your account has been limited
+Date: Tue, 16 Dec 2026 02:14:53 +0530
+Message-ID: <a7f3.9981@paypa1-secure.example>
+MIME-Version: 1.0
+text/html; charset=UTF-8
+
+<html><body>
+<p>Dear Customer,</p>
+<p><b>Unusual activity</b> was detected on your account. Your account has been
+limited. You must <b>verify your account</b> within 24 hours or it will be
+permanently suspended.</p>
+<p><a href="http://198.51.100.9/paypal/login/verify.php">https://www.paypal.com/account/verify</a></p>
+<p>Failure to act now will result in account closure.</p>
+<p>&mdash; PayPal Security Team</p>
+</body></html>

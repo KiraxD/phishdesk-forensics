@@ -1,11 +1,14 @@
 {
-  "name": "phishing-forensics-desk",
-  "version": "1.0.0",
-  "description": "Phishing Forensics Desk — paste a raw email, get a transparent, evidence-cited forensic verdict.",
+  "name": "phishdesk",
+  "version": "1.1.0",
+  "description": "PhishDesk \u2014 explainable scam and phishing forensics for email. Paste a raw message, get the pattern it matches, the lines that prove it, and the safe next step.",
   "type": "module",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test test/",
+    "corpus": "node test/run-corpus.mjs",
+    "check": "node --test test/ && node test/run-corpus.mjs --fail-under 0.90"
   },
   "engines": {
     "node": ">=20"

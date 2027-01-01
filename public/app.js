@@ -108,7 +108,7 @@ function chrome(active, { showNav = true, report = false } = {}) {
       <a class="mark" data-go="/" aria-label="Phishing Forensics Desk home">${I.shield}</a>
       <div class="brand-text">
         <a class="brand-name" data-go="/" style="color:inherit">Phishing Forensics Desk</a>
-        <span class="brand-tag">Explainable email forensics</span>
+        <span class="brand-tag">Scam &amp; phishing forensics</span>
       </div>
       <span class="sp"></span>
       <a class="dir-toggle" href="#" data-switch>${other}</a>
@@ -131,6 +131,8 @@ function paint(active, bodyHtml, opts) {
 async function render() {
   const { direction, inner } = parseLocation();
   state.direction = direction;
+
+  if (inner === "/share") return renderShared();
 
   const reportMatch = inner.match(/^\/r\/(.+)$/);
   if (reportMatch) return renderReport(reportMatch[1]);
@@ -173,7 +175,12 @@ function mdToHtml(md) {
   return html;
 }
 
-function verdictLabel(v) { return v === "phishing" ? "Likely phishing" : v === "suspicious" ? "Suspicious" : "Looks clean"; }
+function verdictLabel(v, res) {
+  if (res && res.scam && res.scam.primary) {
+    return v === "phishing" ? "Likely scam" : "Possible scam";
+  }
+  return v === "phishing" ? "Likely phishing" : v === "suspicious" ? "Suspicious" : "Looks clean";
+}
 
 function heroBlock(res) {
   const v = res.verdict;
@@ -182,7 +189,8 @@ function heroBlock(res) {
   return `<div class="hero">
     <div class="hero-num">${res.confidence}%</div>
     <div class="hero-conf">confidence</div>
-    <div class="hero-label ${v}">${verdictLabel(v)}</div>
+    <div class="hero-label ${v}">${verdictLabel(v, res)}</div>
+    ${res.scam && res.scam.primary ? `<div class="hero-cat">${esc(res.scam.primary.name)}</div>` : ""}
     <div class="hero-sub">Weighted score ${res.score} · ${res.findings.length} signals examined</div>
     <div class="scale">
       <div class="scale-track">
@@ -239,6 +247,20 @@ function summaryCard(res) {
     <div class="sec-row"><h2 class="sec">Three-line verdict</h2><span class="sec-count">${byModel ? "model-written" : "evidence narrator"}</span></div>
     <ol class="sum-lines">${s.lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ol>
     <p class="subnote">${provenance}</p>
+  </div>`;
+}
+
+function scamCard(res) {
+  const s = res.scam;
+  if (!s || !s.primary) return "";
+  const p = s.primary;
+  const hits = (p.hits || []).slice(0, 4).map((h) => `
+    <li><b>${esc(h.label)}</b>${h.quote ? `<span class="scam-quote">“${esc(h.quote)}”</span>` : ""}</li>`).join("");
+  return `<div class="card scam-card">
+    <div class="sec-row"><h2 class="sec">Scam type</h2><span class="sec-count">${esc(p.name)}</span></div>
+    <ul class="scam-hits">${hits}</ul>
+    <div class="scam-next"><span class="sn-k">Safe next step</span><p>${esc(p.nextStep)}</p></div>
+    ${s.all.length > 1 ? `<p class="subnote">Other patterns present: ${s.all.slice(1).map((a) => esc(a.name)).join(", ")}.</p>` : ""}
   </div>`;
 }
 
@@ -344,8 +366,8 @@ function emptyHtml(msg) {
 function renderIntake() {
   paint("intake", `
     <p class="eyebrow">Forensic intake</p>
-    <h1 class="title">Read a suspect email like an analyst.</h1>
-    <p class="subtitle">Paste a raw email, drop an <code>.eml</code>, or try a sample. You get an explainable verdict where every finding cites the exact header line it came from.</p>
+    <h1 class="title">Read a suspect message like an analyst.</h1>
+    <p class="subtitle">Paste a raw email, drop an <code>.eml</code>, or try a sample. You get an explainable verdict: the scam or phishing pattern it matches, the exact lines that triggered it, and the safe next step.</p>
 
     <div class="intake-2col">
       <div class="card stack">
@@ -452,6 +474,7 @@ function renderVerdict() {
   const rep = state.report, res = rep.result;
   paint("verdict", `
     <div class="card">${heroBlock(res)}</div>
+    ${scamCard(res)}
     ${summaryCard(res)}
     <div class="card">
       <h2 class="sec" style="margin-bottom:12px">What this means</h2>
@@ -571,6 +594,39 @@ async function renderHistory() {
   }));
 }
 
+// ---------- Shared-from-another-app (Web Share Target) ----------
+// Android sends the share here as ?title=&text=&url=. There are no headers to
+// read, so this goes through the same quick analysis the extension uses.
+async function renderShared() {
+  const q = new URLSearchParams(location.search);
+  const title = (q.get("title") || "").trim();
+  const text = (q.get("text") || "").trim();
+  const url = (q.get("url") || "").trim();
+  const content = [text, url].filter(Boolean).join("\n").trim();
+
+  if (!content && !title) {
+    toast("Nothing was shared");
+    return go("/", true);
+  }
+
+  paint("intake", `<div class="card"><div class="loader"><div class="spinner"></div><div class="l-step">Checking the shared message…</div></div></div>`);
+
+  try {
+    const quick = await api("/api/quick", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ subject: title, text: content, source: "share" }),
+    });
+    const rep = await api(`/api/report/${encodeURIComponent(quick.id)}`);
+    state.report = rep;
+    sessionStorage.setItem("pfd:lastId", rep.id);
+    history.replaceState({}, "", "/verdict");
+    return render();
+  } catch (e) {
+    return paint("intake", `<div class="card"><p class="tiny">${esc(e.message)}</p><div class="row"><a class="btn" data-go="/">Open PhishDesk</a></div></div>`);
+  }
+}
+
 // ---------- Report (read-only, shared) ----------
 async function renderReport(id) {
   state.direction = parseLocation().direction;
@@ -581,10 +637,11 @@ async function renderReport(id) {
     return paint("", `${emptyHtml("This report was not found. It may have been deleted.")}<div class="row" style="justify-content:center"><a class="btn" data-go="/">Analyze an email</a></div>`, { showNav: false });
   }
   const res = rep.result, p = res.parsed;
-  document.title = `${verdictLabel(res.verdict)} · ${res.confidence}% — Forensic report`;
+  document.title = `${verdictLabel(res.verdict, res)} · ${res.confidence}% — Forensic report`;
   paint("", `
     <div class="ribbon"><span class="r-dot"></span> Shared report · read-only · ${esc(fmtDate(rep.createdAt))}</div>
     <div class="card">${heroBlock(res)}</div>
+    ${scamCard(res)}
     <div class="card">
       <h2 class="sec" style="margin-bottom:8px">Sender</h2>
       <div class="dl">${dlRow("From", p.from)}${dlRow("Reply-To", p.replyTo)}${dlRow("Return-Path", p.returnPath)}

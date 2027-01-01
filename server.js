@@ -1,11 +1,19 @@
-// server.js — Phishing Forensics Desk
+// server.js — PhishDesk
 // Express app: static UI + JSON API + shareable report pages.
-// Listens on process.env.PORT, host 0.0.0.0. No secrets, no Dockerfile.
+//
+// Layout of this file:
+//   1. app setup and middleware (config, logging, headers, limits, rate limit)
+//   2. API routes (validation -> analysis -> store)
+//   3. static assets and SPA fallback
+//   4. boot: seed, listen, graceful shutdown
+//
+// All configuration is read once in lib/config.js.
 
 import express from "express";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { config } from "./lib/config.js";
 import { analyze } from "./lib/analyzer.js";
 import { extractLinks } from "./lib/links.js";
 import { enrichLinks } from "./lib/enrich.js";
@@ -13,131 +21,157 @@ import { SAMPLES, getSample } from "./lib/samples.js";
 import { saveReport, getReport, listReports, deleteReport, newId } from "./lib/store.js";
 import { buildSummary, narrate } from "./lib/summary.js";
 import { buildIOCs, iocsToCsv } from "./lib/ioc.js";
+import {
+  createLogger,
+  requestContext,
+  securityHeaders,
+  rateLimit,
+  apiNotFound,
+  errorHandler,
+  notFound,
+  badRequest,
+  asyncHandler,
+} from "./lib/http.js";
+import { asObject, asString, asBoolean, asInt, asReportId } from "./lib/validate.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const log = createLogger(config.logLevel);
 const app = express();
+
 app.disable("x-powered-by");
-app.use(express.json({ limit: "4mb" }));
-app.use(express.text({ type: ["text/plain", "message/rfc822"], limit: "4mb" }));
+app.set("trust proxy", true);
+
+app.use(requestContext(log));
+app.use(securityHeaders({ isProduction: config.isProduction }));
+app.use(express.json({ limit: config.limits.maxJsonBytes }));
+app.use(express.text({ type: ["text/plain", "message/rfc822"], limit: config.limits.maxJsonBytes }));
 
 const PUBLIC = path.join(__dirname, "public");
 
-// Absolute origin of this deployment, used for links handed to the browser
-// extension and to anything else that needs to link back to a report.
+/** Absolute origin of this deployment, for links handed back to callers. */
 function originOf(req) {
-  if (process.env.PUBLIC_BASE_URL) return process.env.PUBLIC_BASE_URL.replace(/\/$/, "");
+  if (config.publicBaseUrl) return config.publicBaseUrl;
   const proto = req.get("x-forwarded-proto") || req.protocol || "https";
   return `${proto}://${req.get("host")}`;
 }
 
-// ---- API ----
+// Body splitter used only to find links before the full parse.
+function bodyOf(raw) {
+  const norm = raw.replace(/\r\n/g, "\n");
+  const idx = norm.indexOf("\n\n");
+  return idx >= 0 ? norm.slice(idx + 2) : norm;
+}
 
-app.get("/api/health", (_req, res) => res.json({ ok: true, time: new Date().toISOString() }));
+async function analyzeWithEnrichment(raw, { enrich }) {
+  let result = { redirects: {}, rdap: {} };
+  if (enrich) {
+    const links = extractLinks(bodyOf(raw));
+    if (links.length) result = await enrichLinks(links, { doRedirects: true, doRdap: true });
+  }
+  return result;
+}
 
-app.get("/api/samples", (_req, res) => {
+// ---------------------------------------------------------------------------
+// API
+// ---------------------------------------------------------------------------
+
+const api = express.Router();
+api.use(rateLimit(config.rateLimit));
+
+api.get("/health", (_req, res) =>
+  res.json({ ok: true, time: new Date().toISOString(), version: process.env.npm_package_version || "1.1.0" })
+);
+
+api.get("/samples", (_req, res) => {
   res.json(SAMPLES.map((s) => ({ key: s.key, name: s.name, blurb: s.blurb, expected: s.expected })));
 });
 
-app.get("/api/sample/:key", (req, res) => {
+api.get("/sample/:key", (req, res) => {
   const s = getSample(req.params.key);
-  if (!s) return res.status(404).json({ error: "unknown sample" });
+  if (!s) throw notFound("Unknown sample.");
   res.json({ key: s.key, name: s.name, raw: s.raw, expected: s.expected });
 });
 
-// Analyze a raw email. Body: { raw, label?, enrich? } or raw text.
-app.post("/api/analyze", async (req, res) => {
-  try {
-    let raw = "";
-    let label = "";
-    let wantEnrich = true;
-    if (typeof req.body === "string") {
-      raw = req.body;
-    } else if (req.body && typeof req.body === "object") {
-      raw = req.body.raw || "";
-      label = (req.body.label || "").slice(0, 120);
-      if (req.body.enrich === false || req.query.enrich === "0") wantEnrich = false;
-    }
-    raw = String(raw || "").trim();
-    if (!raw) return res.status(400).json({ error: "No email content provided." });
-    if (raw.length > 2_000_000) return res.status(413).json({ error: "Email too large (2MB max)." });
+// Analyze a raw email. Body: { raw, label?, enrich? } or a raw text body.
+api.post("/analyze", asyncHandler(async (req, res) => {
+  let raw = "";
+  let label = "";
+  let wantEnrich = true;
 
-    // First pass to discover links, then enrich, then analyze with enrichment.
-    let enrich = { redirects: {}, rdap: {} };
-    if (wantEnrich) {
-      const links = extractLinks(bodyOf(raw));
-      if (links.length) {
-        enrich = await enrichLinks(links, { doRedirects: true, doRdap: true });
-      }
-    }
-    const result = analyze(raw, enrich);
-    result.summary = await buildSummary(result);
-
-    const report = {
-      id: newId(),
-      createdAt: new Date().toISOString(),
-      label,
-      enriched: wantEnrich,
-      result,
-    };
-    saveReport(report);
-    res.json({ id: report.id, createdAt: report.createdAt, enriched: wantEnrich, result });
-  } catch (e) {
-    console.error("analyze error:", e);
-    res.status(500).json({ error: "Analysis failed: " + (e.message || "unknown error") });
+  if (typeof req.body === "string") {
+    raw = req.body;
+  } else {
+    const body = asObject(req.body);
+    raw = asString(body.raw, { name: "raw", max: config.limits.maxEmailBytes, required: true, trim: false });
+    label = asString(body.label, { name: "label", max: 120 });
+    const enrichFlag = asBoolean(body.enrich, { name: "enrich" });
+    if (enrichFlag === false || req.query.enrich === "0") wantEnrich = false;
   }
-});
 
-app.get("/api/report/:id", (req, res) => {
-  const r = getReport(req.params.id);
-  if (!r) return res.status(404).json({ error: "Report not found." });
+  raw = String(raw || "").trim();
+  if (!raw) throw badRequest("No email content provided.");
+  if (raw.length > config.limits.maxEmailBytes) {
+    throw badRequest(`Email too large (max ${config.limits.maxEmailBytes} bytes).`);
+  }
+
+  const enrich = await analyzeWithEnrichment(raw, { enrich: wantEnrich });
+  const result = analyze(raw, enrich);
+  result.summary = await buildSummary(result);
+
+  const report = { id: newId(), createdAt: new Date().toISOString(), label, enriched: wantEnrich, result };
+  saveReport(report);
+
+  res.json({ id: report.id, createdAt: report.createdAt, enriched: wantEnrich, result });
+}));
+
+api.get("/report/:id", (req, res) => {
+  const r = getReport(asReportId(req.params.id));
+  if (!r) throw notFound("Report not found.");
   res.json(r);
 });
 
-app.delete("/api/report/:id", (req, res) => {
-  const ok = deleteReport(req.params.id);
+api.delete("/report/:id", (req, res) => {
+  const ok = deleteReport(asReportId(req.params.id));
   res.json({ deleted: ok });
 });
 
-app.get("/api/history", (req, res) => {
-  res.json(listReports(Number(req.query.limit) || 100));
+api.get("/history", (req, res) => {
+  res.json(listReports(asInt(req.query.limit, { name: "limit", min: 1, max: 500, fallback: 100 })));
 });
 
-// ---- Indicator export (#4) ----
-// Two shapes of the same bundle: JSON for a SIEM, CSV for a ticket.
-app.get("/api/report/:id/iocs", (req, res) => {
-  const r = getReport(req.params.id);
-  if (!r) return res.status(404).json({ error: "Report not found." });
+// Indicator export: one bundle, two shapes.
+api.get("/report/:id/iocs", (req, res) => {
+  const r = getReport(asReportId(req.params.id));
+  if (!r) throw notFound("Report not found.");
   res.json(buildIOCs(r));
 });
 
-app.get("/api/report/:id/export.json", (req, res) => {
-  const r = getReport(req.params.id);
-  if (!r) return res.status(404).json({ error: "Report not found." });
+api.get("/report/:id/export.json", (req, res) => {
+  const r = getReport(asReportId(req.params.id));
+  if (!r) throw notFound("Report not found.");
   const bundle = buildIOCs(r);
   res.setHeader("Content-Type", "application/json; charset=utf-8");
   res.setHeader("Content-Disposition", `attachment; filename="phishdesk-${r.id}.json"`);
   res.send(JSON.stringify(bundle, null, 2));
 });
 
-app.get("/api/report/:id/export.csv", (req, res) => {
-  const r = getReport(req.params.id);
-  if (!r) return res.status(404).json({ error: "Report not found." });
+api.get("/report/:id/export.csv", (req, res) => {
+  const r = getReport(asReportId(req.params.id));
+  if (!r) throw notFound("Report not found.");
   const bundle = buildIOCs(r);
   res.setHeader("Content-Type", "text/csv; charset=utf-8");
   res.setHeader("Content-Disposition", `attachment; filename="phishdesk-${r.id}.csv"`);
   res.send(iocsToCsv(bundle));
 });
 
-// ---- Browser-extension endpoint ----
-// The extension reads the message that is open in Gmail or Outlook web and
-// posts only the fields it can see: sender, subject, body text/HTML and the
-// anchors on the page. Real transport headers are not exposed by those pages,
-// so the analysis runs in "quick" mode: an absent Authentication-Results is
-// reported as unknown rather than held against the message.
+// ---- browser-extension endpoint ----
+// The extension reads the message open in Gmail or Outlook web and posts only
+// the fields it can see. Transport headers are not exposed by those pages, so
+// the analysis runs in "quick" mode: absent Authentication-Results is reported
+// as unknown rather than held against the message.
 //
 // CORS is opened for this one path only, because the caller is a browser
-// extension on a mail origin. Nothing here writes anything the caller can read
-// beyond its own report id.
+// extension on a mail origin.
 function allowExtension(req, res, next) {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
@@ -147,124 +181,118 @@ function allowExtension(req, res, next) {
   next();
 }
 
-app.post("/api/quick", allowExtension, async (req, res) => {
-  try {
-    const body = req.body || {};
-    const from = String(body.from || "").slice(0, 500);
-    const subject = String(body.subject || "").slice(0, 500);
-    const text = String(body.text || "").slice(0, 200_000);
-    const html = String(body.html || "").slice(0, 400_000);
-    const source = String(body.source || "webmail").slice(0, 40);
+api.post("/quick", allowExtension, asyncHandler(async (req, res) => {
+  const body = asObject(req.body);
+  const from = asString(body.from, { name: "from", max: 500 });
+  const to = asString(body.to, { name: "to", max: 500 });
+  const replyTo = asString(body.replyTo, { name: "replyTo", max: 500 });
+  const subject = asString(body.subject, { name: "subject", max: 500 });
+  const text = asString(body.text, { name: "text", max: 200_000, trim: false });
+  const html = asString(body.html, { name: "html", max: 400_000, trim: false });
+  const source = asString(body.source, { name: "source", max: 40 }) || "webmail";
 
-    if (!from && !subject && !text && !html) {
-      return res.status(400).json({ error: "No message content provided." });
+  if (!from && !subject && !text && !html) throw badRequest("No message content provided.");
+
+  const headerLines = [];
+  if (from) headerLines.push(`From: ${from.replace(/[\r\n]+/g, " ")}`);
+  if (to) headerLines.push(`To: ${to.replace(/[\r\n]+/g, " ")}`);
+  if (replyTo) headerLines.push(`Reply-To: ${replyTo.replace(/[\r\n]+/g, " ")}`);
+  if (subject) headerLines.push(`Subject: ${subject.replace(/[\r\n]+/g, " ")}`);
+  headerLines.push(`X-PhishDesk-Source: ${source}`);
+
+  if (body.headers != null) {
+    const headers = asObject(body.headers, "headers");
+    for (const [k, v] of Object.entries(headers).slice(0, 40)) {
+      const name = String(k).replace(/[^A-Za-z0-9-]/g, "");
+      if (!name || /^(from|to|subject|reply-to)$/i.test(name)) continue;
+      headerLines.push(`${name}: ${asString(v, { name: `headers.${name}`, max: 1000 }).replace(/[\r\n]+/g, " ")}`);
     }
-
-    // Rebuild a minimal RFC 5322 message so the same parser and engine run.
-    const headerLines = [];
-    if (from) headerLines.push(`From: ${from.replace(/[\r\n]+/g, " ")}`);
-    if (body.to) headerLines.push(`To: ${String(body.to).replace(/[\r\n]+/g, " ").slice(0, 500)}`);
-    if (body.replyTo) headerLines.push(`Reply-To: ${String(body.replyTo).replace(/[\r\n]+/g, " ").slice(0, 500)}`);
-    if (subject) headerLines.push(`Subject: ${subject.replace(/[\r\n]+/g, " ")}`);
-    headerLines.push(`X-PhishDesk-Source: ${source}`);
-    // Extra headers the page did expose (Outlook sometimes shows a few).
-    if (body.headers && typeof body.headers === "object") {
-      for (const [k, v] of Object.entries(body.headers).slice(0, 40)) {
-        const name = String(k).replace(/[^A-Za-z0-9-]/g, "");
-        if (!name || /^(from|to|subject|reply-to)$/i.test(name)) continue;
-        headerLines.push(`${name}: ${String(v).replace(/[\r\n]+/g, " ").slice(0, 1000)}`);
-      }
-    }
-    const messageBody = html || text || "";
-    const raw = `${headerLines.join("\n")}\n\n${messageBody}`;
-
-    const links = extractLinks(messageBody);
-    let enrich = { redirects: {}, rdap: {} };
-    if (links.length && body.enrich !== false) {
-      // Bounded: the extension is waiting on a banner, so only the first few
-      // links get network checks.
-      enrich = await enrichLinks(links.slice(0, 8), { doRedirects: true, doRdap: true });
-    }
-
-    const result = analyze(raw, enrich, { quick: true });
-    result.summary = await buildSummary(result);
-
-    const report = {
-      id: newId(),
-      createdAt: new Date().toISOString(),
-      label: `extension: ${source}`,
-      enriched: Boolean(links.length),
-      result,
-    };
-    saveReport(report);
-
-    const top = result.findings.filter((f) => f.weight > 0).sort((a, b) => b.weight - a.weight).slice(0, 6);
-    res.json({
-      ok: true,
-      id: report.id,
-      createdAt: report.createdAt,
-      verdict: result.verdict,
-      confidence: result.confidence,
-      score: result.score,
-      summary: result.summary,
-      auth: {
-        spf: result.authSummary.spf.result,
-        dkim: result.authSummary.dkim.result,
-        dmarc: result.authSummary.dmarc.result,
-        known: result.authSummary.any,
-      },
-      reasons: top.map((f) => ({ title: f.title, detail: f.detail, weight: f.weight, severity: f.severity, category: f.category })),
-      links: (result.links || []).slice(0, 20).map((l) => ({
-        url: l.url,
-        host: l.host,
-        defanged: l.defanged,
-        flags: l.flags,
-      })),
-      reportUrl: `${originOf(req)}/r/${report.id}`,
-    });
-  } catch (e) {
-    console.error("quick error:", e);
-    res.status(500).json({ error: "Analysis failed: " + (e.message || "unknown error") });
   }
-});
 
-// ---- Static assets & SPA ----
-// Shareable report pages (/r/:id and /b/r/:id) and both design directions
-// (/ and /b/*) are all served by the single SPA shell below; the client router
-// resolves the direction and screen. Report ids are base64url (no dot), so they
-// are extensionless and fall through to the SPA fallback.
+  const messageBody = html || text || "";
+  const raw = `${headerLines.join("\n")}\n\n${messageBody}`;
+
+  const links = extractLinks(messageBody);
+  let enrich = { redirects: {}, rdap: {} };
+  if (links.length && body.enrich !== false) {
+    // Bounded: the extension is waiting on a banner, so only the first few
+    // links get network checks.
+    enrich = await enrichLinks(links.slice(0, 8), { doRedirects: true, doRdap: true });
+  }
+
+  const result = analyze(raw, enrich, { quick: true });
+  result.summary = await buildSummary(result);
+
+  const report = {
+    id: newId(),
+    createdAt: new Date().toISOString(),
+    label: `extension: ${source}`,
+    enriched: Boolean(links.length),
+    result,
+  };
+  saveReport(report);
+
+  const top = result.findings.filter((f) => f.weight > 0).sort((a, b) => b.weight - a.weight).slice(0, 6);
+  res.json({
+    ok: true,
+    id: report.id,
+    createdAt: report.createdAt,
+    verdict: result.verdict,
+    confidence: result.confidence,
+    score: result.score,
+    summary: result.summary,
+    scam: result.scam?.primary
+      ? { key: result.scam.primary.key, name: result.scam.primary.name, nextStep: result.scam.primary.nextStep }
+      : null,
+    auth: {
+      spf: result.authSummary.spf.result,
+      dkim: result.authSummary.dkim.result,
+      dmarc: result.authSummary.dmarc.result,
+      known: result.authSummary.any,
+    },
+    reasons: top.map((f) => ({ title: f.title, detail: f.detail, weight: f.weight, severity: f.severity, category: f.category })),
+    links: (result.links || []).slice(0, 20).map((l) => ({ url: l.url, host: l.host, defanged: l.defanged, flags: l.flags })),
+    reportUrl: `${originOf(req)}/r/${report.id}`,
+  });
+}));
+
+app.use("/api", api);
+app.use("/api", apiNotFound());
+
+// ---------------------------------------------------------------------------
+// Static assets & SPA
+// ---------------------------------------------------------------------------
+// Shareable report pages (/r/:id) and both design directions (/ and /b/*) are
+// served by the single SPA shell; the client router resolves the screen. Report
+// ids are base64url (no dot), so they fall through to the SPA fallback.
 app.use(
   express.static(PUBLIC, {
+    maxAge: config.isProduction ? "1h" : 0,
     setHeaders(res, filePath) {
-      if (filePath.endsWith("sw.js")) res.setHeader("Cache-Control", "no-cache");
+      if (filePath.endsWith("sw.js") || filePath.endsWith("index.html")) {
+        res.setHeader("Cache-Control", "no-cache");
+      }
     },
   })
 );
 
-// SPA fallback for client-side routes (not /api, not files with extension).
 app.get("*", (req, res, next) => {
   if (req.path.startsWith("/api/")) return next();
   if (path.extname(req.path)) return next();
   res.sendFile(path.join(PUBLIC, "index.html"));
 });
 
-// crude body-splitter used only to find links before full parse
-function bodyOf(raw) {
-  const norm = raw.replace(/\r\n/g, "\n");
-  const idx = norm.indexOf("\n\n");
-  return idx >= 0 ? norm.slice(idx + 2) : norm;
-}
+app.use(errorHandler(log));
 
-// Seed the history with one of each sample on first boot (empty store only),
-// so the History screen shows the full range of verdicts rather than looking
-// broken. Idempotent: runs only when no reports exist. Samples are .example
-// domains, so this analyzes offline (no enrichment, no network).
+// ---------------------------------------------------------------------------
+// Boot
+// ---------------------------------------------------------------------------
+// Seed history with one of each sample on first boot (empty store only), so the
+// History screen shows the range of verdicts. Idempotent: only when empty.
 function seedHistoryIfEmpty() {
   try {
     if (listReports(1).length > 0) return;
-    // Save clean → suspicious → phishing so phishing (most illustrative) is newest/top.
-    const order = ["clean", "suspicious", "phish"];
-    for (const key of order) {
+    for (const key of ["clean", "suspicious", "phish"]) {
       const s = getSample(key);
       if (!s) continue;
       const result = analyze(s.raw, {});
@@ -278,14 +306,21 @@ function seedHistoryIfEmpty() {
         result,
       });
     }
-    console.log("Seeded history with 3 sample analyses.");
+    log.info("seeded history with sample analyses");
   } catch (e) {
-    console.warn("History seed skipped:", e.message);
+    log.warn("history seed skipped", { error: e.message });
   }
 }
 seedHistoryIfEmpty();
 
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, "0.0.0.0", () => {
-  console.log(`Phishing Forensics Desk listening on http://0.0.0.0:${PORT}`);
+const server = app.listen(config.port, config.host, () => {
+  log.info("listening", { port: config.port, host: config.host, env: config.nodeEnv, dataDir: config.dataDir });
 });
+
+function shutdown(signal) {
+  log.info("shutting down", { signal });
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(1), 10_000).unref();
+}
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));

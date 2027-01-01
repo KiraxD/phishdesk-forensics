@@ -1,0 +1,23 @@
+Return-Path: <no-reply@swiggy.example>
+Received: from mx.corp.example (mx.corp.example [203.0.113.10])
+	by inbox.example with ESMTPS id 4F2A1
+	for <roychoudhury.124@gmail.com>; Tue, 16 Dec 2026 02:14:55 +0530
+Received: from mail.swiggy.example (mail.swiggy.example [203.0.113.61])
+	by mx.corp.example with ESMTPS id 22CC; Tue, 16 Dec 2026 05:11:00 +0530
+Authentication-Results: mx.corp.example;
+	spf=pass smtp.mailfrom=swiggy.example;
+	dkim=pass header.d=swiggy.example;
+	dmarc=pass header.from=swiggy.example
+From: "Swiggy" <no-reply@swiggy.example>
+To: Reshob Roychoudhury <roychoudhury.124@gmail.com>
+Subject: Your Swiggy order was delivered
+Date: Tue, 16 Dec 2026 02:14:53 +0530
+Message-ID: <8842190@swiggy.example>
+MIME-Version: 1.0
+text/html; charset=UTF-8
+
+<html><body>
+<p>Delivered in 24 minutes. Order #8842190.</p>
+<p>Total paid: INR 232.</p>
+<p><a href="https://swiggy.example/orders/8842190">View order details</a></p>
+</body></html>

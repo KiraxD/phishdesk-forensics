@@ -1,0 +1,19 @@
+Return-Path: <hr@company-hr-portal.example>
+Received: from unknown (unknown [45.83.12.201])
+	by inbox.example with SMTP id 7712; Tue, 16 Dec 2026 01:55:10 +0530
+From: "HR Team" <hr@company-hr-portal.example>
+Reply-To: "HR Team" <hr.team.payroll@gmail.example>
+To: Reshob Roychoudhury <roychoudhury.124@gmail.com>
+Subject: Salary revision letter - action needed today
+Date: Tue, 16 Dec 2026 02:14:53 +0530
+Message-ID: <7712.unknown@company-hr-portal.example>
+MIME-Version: 1.0
+text/html; charset=UTF-8
+
+<html><body>
+<p>Hi Reshob,</p>
+<p>Your revised compensation letter is ready. Please review and confirm your
+bank account details so payroll can process this month's revision.</p>
+<p><a href="https://hr-portal-payroll.example/letter/view">Open the letter</a></p>
+<p>This must be completed within 24 hours.</p>
+</body></html>

@@ -1,0 +1,21 @@
+Return-Path: <refunds@refund-portal-payments.example>
+Received: from mx.corp.example (mx.corp.example [203.0.113.10])
+	by inbox.example with ESMTPS id 4F2A1
+	for <roychoudhury.124@gmail.com>; Tue, 16 Dec 2026 02:14:55 +0530
+Authentication-Results: mx.corp.example;
+	spf=pass smtp.mailfrom=refund-portal-payments.example;
+	dkim=none;
+	dmarc=none header.from=refund-portal-payments.example
+From: "Refund Desk" <refunds@refund-portal-payments.example>
+To: Reshob Roychoudhury <roychoudhury.124@gmail.com>
+Subject: Verify your card to receive the refund
+Date: Tue, 16 Dec 2026 02:14:53 +0530
+Message-ID: <rf.3312@refund-portal-payments.example>
+MIME-Version: 1.0
+text/html; charset=UTF-8
+
+<html><body>
+<p>Your refund of INR 4,899 is on hold.</p>
+<p>Confirm your card number, expiry and the OTP sent to your phone to release it.</p>
+<p><a href="https://refund-portal-payments.example/verify">Confirm refund</a></p>
+</body></html>

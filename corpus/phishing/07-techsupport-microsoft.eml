@@ -1,0 +1,18 @@
+Return-Path: <alert@windows-support-alert.example>
+Received: from mx.corp.example (mx.corp.example [203.0.113.10])
+	by inbox.example with ESMTPS id 4F2A1
+	for <roychoudhury.124@gmail.com>; Tue, 16 Dec 2026 02:14:55 +0530
+From: "Microsoft Support" <alert@windows-support-alert.example>
+To: Reshob Roychoudhury <roychoudhury.124@gmail.com>
+Subject: Windows Defender: 3 viruses detected on your computer
+Date: Tue, 16 Dec 2026 02:14:53 +0530
+Message-ID: <ms.9911@windows-support-alert.example>
+MIME-Version: 1.0
+text/html; charset=UTF-8
+
+<html><body>
+<p>Microsoft Support has detected 3 viruses on your computer. Your data is at risk.</p>
+<p>Call our technician on +91 98xxxxxx21 and allow remote access with AnyDesk so we
+can clean the device.</p>
+<p><a href="https://windows-support-alert.example/call">Call support now</a></p>
+</body></html>

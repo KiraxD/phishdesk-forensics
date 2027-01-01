@@ -1,0 +1,18 @@
+Return-Path: <notice@indiapost-clearance.example>
+Received: from mx.corp.example (mx.corp.example [203.0.113.10])
+	by inbox.example with ESMTPS id 4F2A1
+	for <roychoudhury.124@gmail.com>; Tue, 16 Dec 2026 02:14:55 +0530
+From: "India Post Delivery" <notice@indiapost-clearance.example>
+To: Reshob Roychoudhury <roychoudhury.124@gmail.com>
+Subject: Shipment held at customs - clearance fee required
+Date: Tue, 16 Dec 2026 02:14:53 +0530
+Message-ID: <ipc.3312@indiapost-clearance.example>
+MIME-Version: 1.0
+text/html; charset=UTF-8
+
+<html><body>
+<p>Your parcel from India Post is held at the customs clearance facility.</p>
+<p>A clearance fee of Rs 149 must be paid within 24 hours, or the shipment will
+be returned to the sender.</p>
+<p><a href="https://indiapost-clearance.example/pay">Pay clearance fee</a></p>
+</body></html>

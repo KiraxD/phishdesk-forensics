@@ -430,3 +430,25 @@ h1.title { font-size: 27px; font-weight: 700; letter-spacing: -0.03em; line-heig
   background: transparent; color: var(--ink-2); cursor: pointer; font-family: inherit;
 }
 .mini:hover { border-color: var(--ink-3); color: var(--ink); }
+
+/* ---------- scam category ---------- */
+.hero-cat {
+  margin-top: 6px; font-size: 13px; color: var(--ink-2);
+}
+.scam-card .scam-hits { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.scam-card .scam-hits li {
+  font-size: 13.5px; color: var(--ink-2); line-height: 1.45;
+  padding-left: 14px; position: relative;
+}
+.scam-card .scam-hits li::before {
+  content: ""; position: absolute; left: 0; top: 7px;
+  width: 5px; height: 5px; border-radius: 50%; background: var(--phish); opacity: .7;
+}
+.scam-card .scam-hits b { color: var(--ink); font-weight: 500; }
+.scam-card .scam-quote { display: block; font-family: var(--mono); font-size: 11.5px; color: var(--ink-3); margin-top: 2px; }
+.scam-next {
+  margin-top: 14px; padding: 12px 14px; border-radius: var(--r-md);
+  background: var(--cite-bg); border: 1px solid var(--line);
+}
+.scam-next .sn-k { font-size: 11.5px; font-weight: 600; letter-spacing: .04em; color: var(--ink-3); text-transform: uppercase; }
+.scam-next p { margin: 6px 0 0; font-size: 13.5px; line-height: 1.5; color: var(--ink); }

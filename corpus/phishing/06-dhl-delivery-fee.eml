@@ -1,0 +1,22 @@
+Return-Path: <no-reply@dhl-parcel-notice.example>
+Received: from mx.corp.example (mx.corp.example [203.0.113.10])
+	by inbox.example with ESMTPS id 4F2A1
+	for <roychoudhury.124@gmail.com>; Tue, 16 Dec 2026 02:14:55 +0530
+Authentication-Results: mx.corp.example;
+	spf=pass smtp.mailfrom=dhl-parcel-notice.example;
+	dkim=pass header.d=dhl-parcel-notice.example;
+	dmarc=pass header.from=dhl-parcel-notice.example
+From: "DHL Express" <no-reply@dhl-parcel-notice.example>
+To: Reshob Roychoudhury <roychoudhury.124@gmail.com>
+Subject: Your parcel is held: clearance fee required
+Date: Tue, 16 Dec 2026 02:14:53 +0530
+Message-ID: <dhl.4412@dhl-parcel-notice.example>
+MIME-Version: 1.0
+text/html; charset=UTF-8
+
+<html><body>
+<p>Your parcel could not be delivered because a customs clearance fee of
+INR 149 is outstanding.</p>
+<p>Pay within 24 hours or the parcel will be returned:</p>
+<p><a href="https://bit.example/2x9Kq1">Pay clearance fee</a></p>
+</body></html>

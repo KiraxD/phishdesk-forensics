@@ -1,0 +1,25 @@
+Return-Path: <careers@techcorp.example>
+Received: from mx.corp.example (mx.corp.example [203.0.113.10])
+	by inbox.example with ESMTPS id 4F2A1
+	for <roychoudhury.124@gmail.com>; Tue, 16 Dec 2026 02:14:55 +0530
+Received: from mail.techcorp.example (mail.techcorp.example [203.0.113.171])
+	by mx.corp.example with ESMTPS id 15DD; Tue, 16 Dec 2026 04:40:00 +0530
+Authentication-Results: mx.corp.example;
+	spf=pass smtp.mailfrom=techcorp.example;
+	dkim=pass header.d=techcorp.example;
+	dmarc=pass header.from=techcorp.example
+From: "TechCorp Careers" <careers@techcorp.example>
+To: Reshob Roychoudhury <roychoudhury.124@gmail.com>
+Subject: Internship offer - Data Analyst, Bhubaneswar
+Date: Tue, 16 Dec 2026 02:14:53 +0530
+Message-ID: <tc.1515@techcorp.example>
+MIME-Version: 1.0
+text/html; charset=UTF-8
+
+<html><body>
+<p>Hi Reshob, we would like to offer you the Data Analyst internship for six
+months starting 5 January.</p>
+<p>There is no fee at any stage. Your offer letter is attached and the onboarding
+details are in your candidate portal.</p>
+<p><a href="https://careers.techcorp.example/portal/offer">Open candidate portal</a></p>
+</body></html>

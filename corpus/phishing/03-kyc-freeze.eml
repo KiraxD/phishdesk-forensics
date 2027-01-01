@@ -1,0 +1,18 @@
+Return-Path: <alerts@rekyc-verify.example>
+Received: from mx.corp.example (mx.corp.example [203.0.113.10])
+	by inbox.example with ESMTPS id 4F2A1
+	for <roychoudhury.124@gmail.com>; Tue, 16 Dec 2026 02:14:55 +0530
+From: "Bank KYC Team" <alerts@rekyc-verify.example>
+To: Reshob Roychoudhury <roychoudhury.124@gmail.com>
+Subject: KYC pending - account will be frozen in 24 hours
+Date: Tue, 16 Dec 2026 02:14:53 +0530
+Message-ID: <kyc.9931@rekyc-verify.example>
+MIME-Version: 1.0
+text/html; charset=UTF-8
+
+<html><body>
+<p>As per RBI guidelines, your account KYC is incomplete.</p>
+<p>Your account will be frozen within 24 hours. Complete re-KYC and confirm your
+debit card number and CVV to continue using net banking.</p>
+<p><a href="https://rekyc-verify.example/start">Complete KYC</a></p>
+</body></html>

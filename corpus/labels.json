@@ -1,0 +1,215 @@
+{
+  "version": 1,
+  "labels": [
+    {
+      "file": "phishing/01-paypal-account-lock.eml",
+      "expected": "phishing",
+      "note": "should be caught"
+    },
+    {
+      "file": "phishing/02-microsoft365-credential-harvest.eml",
+      "expected": "phishing",
+      "note": "should be caught"
+    },
+    {
+      "file": "phishing/03-invoice-double-extension.eml",
+      "expected": "phishing",
+      "note": "should be caught"
+    },
+    {
+      "file": "phishing/04-hr-salary-revision.eml",
+      "expected": "phishing",
+      "note": "should be caught"
+    },
+    {
+      "file": "phishing/05-bank-kyc-punycode.eml",
+      "expected": "phishing",
+      "note": "should be caught"
+    },
+    {
+      "file": "phishing/06-dhl-delivery-fee.eml",
+      "expected": "phishing",
+      "note": "should be caught"
+    },
+    {
+      "file": "phishing/07-docusign-share-mismatch.eml",
+      "expected": "phishing",
+      "note": "should be caught"
+    },
+    {
+      "file": "phishing/08-it-password-reset.eml",
+      "expected": "phishing",
+      "note": "should be caught"
+    },
+    {
+      "file": "phishing/09-otp-and-card-harvest.eml",
+      "expected": "phishing",
+      "note": "should be caught"
+    },
+    {
+      "file": "phishing/10-ceo-gift-card.eml",
+      "expected": "phishing",
+      "note": "should be caught"
+    },
+    {
+      "file": "phishing/11-newsletter-lookalike-unsubscribe.eml",
+      "expected": "phishing",
+      "note": "should be caught"
+    },
+    {
+      "file": "phishing/12-received-chain-mismatch.eml",
+      "expected": "phishing",
+      "note": "should be caught"
+    },
+    {
+      "file": "phishing/13-display-name-fake-address.eml",
+      "expected": "phishing",
+      "note": "should be caught"
+    },
+    {
+      "file": "phishing/14-html-obfuscated-link.eml",
+      "expected": "phishing",
+      "note": "should be caught"
+    },
+    {
+      "file": "legit/01-newsletter-bulk.eml",
+      "expected": "clean",
+      "note": "should not be flagged"
+    },
+    {
+      "file": "legit/02-receipt-with-tracking.eml",
+      "expected": "clean",
+      "note": "should not be flagged"
+    },
+    {
+      "file": "legit/03-security-alert-real.eml",
+      "expected": "clean",
+      "note": "should not be flagged"
+    },
+    {
+      "file": "legit/04-github-notification.eml",
+      "expected": "clean",
+      "note": "should not be flagged"
+    },
+    {
+      "file": "legit/05-bank-transaction-alert.eml",
+      "expected": "clean",
+      "note": "should not be flagged"
+    },
+    {
+      "file": "legit/06-meeting-invite.eml",
+      "expected": "clean",
+      "note": "should not be flagged"
+    },
+    {
+      "file": "legit/07-saas-onboarding.eml",
+      "expected": "clean",
+      "note": "should not be flagged"
+    },
+    {
+      "file": "legit/08-password-reset-you-requested.eml",
+      "expected": "clean",
+      "note": "should not be flagged"
+    },
+    {
+      "file": "legit/09-internal-team-mail.eml",
+      "expected": "clean",
+      "note": "should not be flagged"
+    },
+    {
+      "file": "legit/10-promo-urgency-words.eml",
+      "expected": "clean",
+      "note": "should not be flagged"
+    },
+    {
+      "file": "legit/11-vendor-invoice-legit.eml",
+      "expected": "clean",
+      "note": "should not be flagged"
+    },
+    {
+      "file": "legit/12-newsletter-shortened-links.eml",
+      "expected": "clean",
+      "note": "should not be flagged"
+    },
+    {
+      "file": "legit/13-order-shipped-tracking.eml",
+      "expected": "clean",
+      "note": "should not be flagged"
+    },
+    {
+      "file": "legit/14-verification-code.eml",
+      "expected": "clean",
+      "note": "should not be flagged"
+    },
+    {
+      "file": "legit/15-real-internship-offer.eml",
+      "expected": "clean",
+      "note": "should not be flagged"
+    },
+    {
+      "file": "legit/16-real-refund-processed.eml",
+      "expected": "clean",
+      "note": "should not be flagged"
+    },
+    {
+      "file": "phishing/01-fake-internship-fee.eml",
+      "expected": "phishing",
+      "note": "scam: should be caught and categorised",
+      "category": "job"
+    },
+    {
+      "file": "phishing/02-upi-refund-collect.eml",
+      "expected": "phishing",
+      "note": "scam: should be caught and categorised",
+      "category": "bank"
+    },
+    {
+      "file": "phishing/03-kyc-freeze.eml",
+      "expected": "phishing",
+      "note": "scam: should be caught and categorised",
+      "category": "bank"
+    },
+    {
+      "file": "phishing/04-courier-customs-fee.eml",
+      "expected": "phishing",
+      "note": "scam: should be caught and categorised",
+      "category": "courier"
+    },
+    {
+      "file": "phishing/05-lottery-kbc.eml",
+      "expected": "phishing",
+      "note": "scam: should be caught and categorised",
+      "category": "prize"
+    },
+    {
+      "file": "phishing/06-crypto-daily-profit.eml",
+      "expected": "phishing",
+      "note": "scam: should be caught and categorised",
+      "category": "invest"
+    },
+    {
+      "file": "phishing/07-techsupport-microsoft.eml",
+      "expected": "phishing",
+      "note": "scam: should be caught and categorised",
+      "category": "techsupport"
+    },
+    {
+      "file": "phishing/08-sextortion-webcam.eml",
+      "expected": "phishing",
+      "note": "scam: should be caught and categorised",
+      "category": "extortion"
+    },
+    {
+      "file": "phishing/09-echallan-fine.eml",
+      "expected": "phishing",
+      "note": "scam: should be caught and categorised",
+      "category": "govt"
+    },
+    {
+      "file": "phishing/10-instagram-suspension.eml",
+      "expected": "phishing",
+      "note": "scam: should be caught and categorised",
+      "category": "suspension"
+    }
+  ]
+}

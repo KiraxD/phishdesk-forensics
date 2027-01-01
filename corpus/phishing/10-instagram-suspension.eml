@@ -1,0 +1,18 @@
+Return-Path: <no-reply@instagram-verify-center.example>
+Received: from mx.corp.example (mx.corp.example [203.0.113.10])
+	by inbox.example with ESMTPS id 4F2A1
+	for <roychoudhury.124@gmail.com>; Tue, 16 Dec 2026 02:14:55 +0530
+From: "Instagram Support" <no-reply@instagram-verify-center.example>
+To: Reshob Roychoudhury <roychoudhury.124@gmail.com>
+Subject: Your Instagram account will be deleted in 24 hours
+Date: Tue, 16 Dec 2026 02:14:53 +0530
+Message-ID: <ig.4412@instagram-verify-center.example>
+MIME-Version: 1.0
+text/html; charset=UTF-8
+
+<html><body>
+<p>We detected unusual activity on your account. Your account will be suspended
+within 24 hours unless you verify your identity.</p>
+<p><a href="https://instagram-verify-center.example/appeal">Verify your account</a></p>
+<p>Failure to act will result in permanent deletion.</p>
+</body></html>

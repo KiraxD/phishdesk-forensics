@@ -1,0 +1,19 @@
+Return-Path: <winner@kbc-prize-claim.example>
+Received: from mx.corp.example (mx.corp.example [203.0.113.10])
+	by inbox.example with ESMTPS id 4F2A1
+	for <roychoudhury.124@gmail.com>; Tue, 16 Dec 2026 02:14:55 +0530
+From: "KBC Prize Cell" <winner@kbc-prize-claim.example>
+To: Reshob Roychoudhury <roychoudhury.124@gmail.com>
+Subject: Congratulations! You have won Rs 25,00,000
+Date: Tue, 16 Dec 2026 02:14:53 +0530
+Message-ID: <kbc.2211@kbc-prize-claim.example>
+MIME-Version: 1.0
+text/html; charset=UTF-8
+
+<html><body>
+<p>Your number was selected in the KBC lucky draw and you have won
+Rs 25,00,000.</p>
+<p>To claim your prize, pay the processing fee of Rs 6,500 and share your bank
+account number and IFSC code.</p>
+<p><a href="https://kbc-prize-claim.example/claim">Claim your prize</a></p>
+</body></html>

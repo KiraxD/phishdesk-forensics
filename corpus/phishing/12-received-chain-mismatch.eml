@@ -1,0 +1,25 @@
+Return-Path: <share@files-share-portal.example>
+Received: from mx.corp.example (mx.corp.example [203.0.113.10])
+	by inbox.example with ESMTPS id 4F2A1
+	for <roychoudhury.124@gmail.com>; Tue, 16 Dec 2026 02:14:55 +0530
+Received: from mail.files-share-portal.example (mail.files-share-portal.example [203.0.113.201])
+	by mx.corp.example with ESMTPS id 22AA; Tue, 16 Dec 2026 02:13:00 +0530
+Received: from [10.0.0.4] (unknown [45.83.12.19])
+	by mail.files-share-portal.example with SMTP id 9911; Tue, 16 Dec 2026 02:12:58 +0530
+Authentication-Results: mx.corp.example;
+	spf=pass smtp.mailfrom=files-share-portal.example;
+	dkim=pass header.d=other-signer.example;
+	dmarc=pass header.from=files-share-portal.example
+From: "File Sharing" <share@files-share-portal.example>
+To: Reshob Roychoudhury <roychoudhury.124@gmail.com>
+Subject: Pending message: 2 documents shared with you
+Date: Tue, 16 Dec 2026 02:14:53 +0530
+Message-ID: <fs.9911@files-share-portal.example>
+MIME-Version: 1.0
+text/html; charset=UTF-8
+
+<html><body>
+<p>Two documents were shared with you and are pending your review.</p>
+<p>Sign in with your Microsoft 365 password to open them:</p>
+<p><a href="https://files-share-portal.example/d/9k2">Open documents</a></p>
+</body></html>

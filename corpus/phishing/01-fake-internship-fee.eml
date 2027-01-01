@@ -1,0 +1,19 @@
+Return-Path: <hr@intern-portal-pay.example>
+Received: from mx.corp.example (mx.corp.example [203.0.113.10])
+	by inbox.example with ESMTPS id 4F2A1
+	for <roychoudhury.124@gmail.com>; Tue, 16 Dec 2026 02:14:55 +0530
+From: "Talent Acquisition" <hr@intern-portal-pay.example>
+To: Reshob Roychoudhury <roychoudhury.124@gmail.com>
+Subject: Internship confirmed - pay the onboarding fee
+Date: Tue, 16 Dec 2026 02:14:53 +0530
+Message-ID: <ip.7712@intern-portal-pay.example>
+MIME-Version: 1.0
+text/html; charset=UTF-8
+
+<html><body>
+<p>Congratulations! Your application for the Data Analyst internship has been
+shortlisted. Work from home, earn Rs 25,000 per month, no experience needed.</p>
+<p>To confirm your seat, pay the onboarding and training fee of Rs 1,499:</p>
+<p><a href="https://intern-portal-pay.example/pay/7712">Pay onboarding fee</a></p>
+<p>Only 4 seats left. Message the HR on WhatsApp for the offer letter.</p>
+</body></html>

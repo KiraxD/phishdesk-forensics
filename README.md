@@ -1,140 +1,278 @@
-# PhishDesk — Phishing Forensics Desk
+# PhishDesk
 
-Paste a suspect email and get a verdict you can defend: **phishing**,
-**suspicious** or **clean**, with every finding citing the exact header line,
-URL or attachment that produced it.
+**Explainable scam and phishing forensics for email.**
 
-**Live app: <https://phishdesk-forensics.embarko.app>**
+Paste a suspect message and PhishDesk tells you what kind of attack it is — fake
+internship, UPI/KYC refund scam, courier fee, sextortion, phishing for
+credentials — with the exact lines that triggered it and one safe next step. Every
+finding cites the header line, URL or attachment behind it. No black box, no
+hidden model, no telemetry.
 
-Built as an entry for the **Embarko Student Challenge** (December 2026), with AI
-assistance. The analysis engine is deterministic: the score is a weighted sum of
-named findings, and the three-line summary is composed from those findings, not
-invented. Nothing here claims a capability the code does not have.
+**Live demo: <https://phishdesk-forensics.embarko.app>**
 
-## What it does
+```
+$ curl -s localhost:3000/api/health
+{"ok":true,"time":"2027-01-01T10:47:40.905Z","version":"1.1.0"}
+```
 
-| | |
+---
+
+## What it detects
+
+| Surface | What it checks |
 | --- | --- |
-| **Intake** | Paste a raw email with headers, drop a `.eml`, or load one of three built-in samples. |
-| **Authentication** | SPF, DKIM and DMARC read from `Authentication-Results` (with `Received-SPF` and `DKIM-Signature` as fallbacks), each shown as pass / fail / inconclusive / not present with a one-line explanation of what that outcome means. |
-| **Headers** | Unfolded header table tied to raw line numbers, sender / Reply-To / Return-Path alignment, display-name spoofing, and the full Received chain with hop IPs. |
-| **Links** | Every URL extracted from text and HTML, classified for lookalike and **homoglyph** (punycode / Cyrillic-Greek) domains, IP literals, shorteners and anchor text that hides its destination. Resolvable links are followed through their redirect chain and aged by RDAP registration date. Each link is also shown **defanged** (`hxxps://paypa1[.]example/login`) with one click to copy. |
-| **Attachments** | Executables, double extensions, macro-enabled Office files and right-to-left override tricks. |
-| **Verdict** | Confidence, weighted score, the full evidence chain, and a **three-line plain-English summary**. |
-| **Export** | The indicators for this message as **CSV** (ticket) or **JSON** (SIEM): domains, defanged URLs, addresses, hop IPs, attachments, Message-ID. |
-| **History** | Past analyses, plus a read-only shareable report at `/r/<id>`. |
-| **Extension** | A Chrome MV3 extension that reads the email open in Gmail or Outlook web and puts the verdict banner above it — see [`extension/README.md`](extension/README.md). |
+| **Authentication** | SPF, DKIM and DMARC from `Authentication-Results`, with `Received-SPF` and `DKIM-Signature` fallbacks, each shown as pass / fail / inconclusive / not present with a one-line explanation. |
+| **Sender identity** | Return-Path and Reply-To alignment, display-name spoofing against known brands, a sender domain that carries a brand it does not own, a display name showing a false address, DKIM signed by an unrelated domain. |
+| **Links** | Every URL in text and HTML: lookalike and homoglyph (punycode / Cyrillic-Greek) domains, brand names in foreign domains, IP literals, shorteners, anchor text that hides its destination. Resolvable links are followed through their redirects and aged by RDAP registration date. Each link is also shown **defanged** (`hxxps://paypa1[.]example/login`) with one click to copy. |
+| **Attachments** | Executables, double extensions, macro-enabled Office files, right-to-left override tricks, and a declared content type that does not match the filename. |
+| **Transport** | Private-address hops inside a message that claims an external origin, and a first hop unrelated to the sender's domain. |
+| **Scam patterns** | Nine categories: fake job/internship, lottery/prize, investment and crypto, courier/delivery, bank-KYC-UPI refund, tech support, account suspension, extortion/sextortion, fake government or tax notice. The India-relevant ones (UPI/KYC, fake internships, courier/OTP) carry more weight. Each hit quotes the line that matched. |
+| **Export** | Indicators as **CSV** (ticket) or **JSON** (SIEM): domains, defanged URLs, addresses, hop IPs, attachments, Message-ID. |
+| **Browser extension** | Chrome MV3 extension that reads the message open in Gmail or Outlook web and puts the verdict banner above it — see [`extension/README.md`](extension/README.md). |
+| **Share target** | Android share sheet → PhishDesk: share a message from WhatsApp or SMS and land on its verdict. |
 
-## How the verdict works
+## How the verdict is produced
 
-`lib/analyzer.js` holds a single `WEIGHTS` table. Each finding is a named piece
-of evidence with a fixed weight, and the score is their sum:
+`lib/analyzer.js` holds a single `WEIGHTS` table; every finding is a named piece
+of evidence with a fixed weight and the score is their sum. Two rules keep the
+false-positive rate low:
+
+- **Authentication only counts when the identity holds up.** "DMARC passed" on a
+  domain that is impersonating a brand proves the attacker controls *a* domain,
+  which was never in doubt. When the sender is contradicted (brand impersonation,
+  a false display name, a request for a secret, a private hop), the credit is
+  withdrawn and the finding says so.
+- **Bulk mail is allowed to be urgent.** `List-Unsubscribe` / `Precedence: bulk`
+  damps urgency wording and shorteners instead of ignoring them, because
+  marketing uses both legitimately.
+
+Thresholds: `>= 40` phishing, `>= 18` suspicious, otherwise clean. They sit
+between the highest legitimate score and the lowest malicious score on the
+corpus below.
+
+The three-line summary at the top of every report is written by an evidence
+narrator from those findings. An optional language-model pass can rewrite it when
+`PHISHDESK_LLM_KEY` is set; it receives only the findings digest, never the raw
+email, and the report always states which writer ran. **No key ships with this
+repo, so the public deployment uses the narrator.**
+
+## Measured accuracy
 
 ```
-dmarcFail 22   spfFail 15   dkimFail 12   returnPathMismatch 14
-replyToMismatch 10   displayNameBrandSpoof 16   lookalikeLink 28
-homoglyphLink 26   punycodeLink 18   textDestMismatch 22   freshDomain7 24
-executableAttachment 30   doubleExtensionAttachment 34   pressurePerHit 5 (cap 20)
-spfPass -8   dkimPass -8   dmarcPass -11   ...
+$ npm run corpus
+corpus            40 messages (24 malicious, 16 legitimate, 10 of the malicious ones labelled with a scam category)
+exact verdict     40/40  100.0%
+phishing recall   24/24  100.0%   (missed: 0)
+false positives   0/16  0.0%   (legitimate mail flagged suspicious or phishing)
+precision         100.0%
+scam category     10/10  100.0%
 ```
 
-A logistic curve maps the net score to a verdict and a confidence. There is no
-black box: open any report and every point in the score is a line you can read,
-with the header line or artifact it came from.
+**Read that number honestly.** The corpus in `corpus/` was written by the same
+person who wrote the rules, so 100% is a *regression baseline*, not an estimate
+of real-world accuracy. It proves the rules do what they claim on realistic
+messages and that a change which breaks a case will fail CI. It does not prove
+how the engine performs on a live inbox, which needs a labelled set collected
+from real mail. If you want to contribute one, `corpus/labels.json` is the format.
 
-## The three-line summary
-
-The report opens with three lines: the verdict, the strongest reasons, and what
-to do. Two writers can produce them, and the report always says which one ran:
-
-- **Evidence narrator** (default, no network). `lib/summary.js` composes the
-  lines from the findings the analyzer already produced, so it cannot state
-  anything the evidence chain does not contain.
-- **Language model** (optional). If `PHISHDESK_LLM_KEY` or `OPENAI_API_KEY` is
-  set in the environment, the same findings are sent to a chat-completions
-  endpoint with instructions to restate, not investigate. The model never sees
-  the raw email, only the findings digest. Any failure falls back to the
-  narrator. No key ships with this repo, so the public deployment runs the
-  narrator.
-
-Set `PHISHDESK_LLM_BASE` and `PHISHDESK_LLM_MODEL` to point at a different
-OpenAI-compatible endpoint or model.
+Every sample is `.example` / documentation-IP only, so the corpus test runs
+offline and deterministic — the analyzer runs with no enrichment (no redirects,
+no RDAP), the same evidence a mail server has before any lookup.
 
 ## Run it
 
+Node 20 or newer.
+
 ```bash
+git clone https://github.com/KiraxD/phishdesk-forensics
+cd phishdesk-forensics
 npm install
 npm start                 # http://localhost:3000
 ```
 
-Node 20 or newer. Two environment variables matter:
+With Docker:
+
+```bash
+docker build -t phishdesk .
+docker run --rm -p 3000:3000 -v phishdesk-data:/data phishdesk
+```
+
+`DATA_DIR` must be a writable directory that survives restarts; the volume above
+does that. Without it, history resets when the container does.
+
+### Test it
+
+```bash
+npm test          # unit tests (node:test)
+npm run corpus    # accuracy over the labelled corpus
+npm run check     # both, and fails if accuracy drops below 90%
+```
+
+CI runs all of that on Node 20 and 22 on every push and pull request
+(`.github/workflows/ci.yml`), plus a boot test that starts the server and calls
+the API.
+
+### Install it on a phone
+
+PhishDesk is a PWA, so there is no store and no fee:
+
+- **Android (Chrome):** open the live URL, menu → **Add to Home screen** → Install.
+- **iPhone (Safari):** open the live URL, Share → **Add to Home Screen**.
+
+It then opens full screen, keeps its shell offline, and the analysis runs on the
+server.
+
+### Share a message to it (Android)
+
+Once installed on Android, PhishDesk appears in the system share sheet. In
+WhatsApp, SMS or any other app: long-press the message → **Share** → **PhishDesk**.
+It opens straight to the verdict for that message, with the scam category, the
+lines that triggered it and the safe next step.
+
+This is the only route that works across apps without a native app: the share
+sheet is the operating system handing you the text, so nothing is read in the
+background.
+
+**What iOS does and does not allow.** Safari on iOS has no Web Share Target
+support, so PhishDesk cannot appear in the iOS share sheet. On iPhone the app
+installs and works, and you paste the message into it. That is a platform limit,
+not something this project can fix without a native app.
+
+**What no browser app can do, on either platform.** An app cannot read another
+app's notifications, SMS or WhatsApp messages on its own. Android only allows
+that through a native app holding notification-access permission, which the user
+must grant explicitly; iOS does not allow it at all. So there is no silent
+background scanning here, and the README will not pretend otherwise. A native
+Android app with notification access is a separate decision with real privacy
+trade-offs, and it is not built.
+
+## Configuration
+
+All environment variables are read once in `lib/config.js` and validated at boot;
+an invalid value stops the process with the variable named.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `PORT` | `3000` | Port to listen on (host `0.0.0.0`). |
-| `DATA_DIR` | `./data` | Where the JSON report store lives. Point this at a persistent volume in production. |
+| `PORT` | `3000` | Port to listen on. |
+| `HOST` | `0.0.0.0` | Bind address. |
+| `DATA_DIR` | `./data` | Where the JSON report store lives. |
+| `NODE_ENV` | `development` | `production` turns on HSTS and asset caching. |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`. Logs are one JSON object per line. |
+| `RATE_LIMIT_PER_MIN` | `60` | Sustained requests per minute per client. |
+| `RATE_LIMIT_BURST` | `20` | Bucket size. |
+| `MAX_EMAIL_BYTES` | `2000000` | Largest accepted message. |
+| `MAX_JSON_BYTES` | `4194304` | Largest accepted request body. |
+| `PUBLIC_BASE_URL` | derived from the request | Origin used in links handed to the extension. |
+| `PHISHDESK_LLM_KEY` | unset | Enables the optional model-written summary. |
+| `PHISHDESK_LLM_BASE` | `https://api.openai.com/v1` | OpenAI-compatible endpoint. |
+| `PHISHDESK_LLM_MODEL` | `gpt-4o-mini` | Model name for that endpoint. |
 
-Nothing else is required: no database server, no build step, no Dockerfile.
+No secret is required to run PhishDesk, and none is in the repo. `.env` files are
+ignored by git.
+
+## Deploy
+
+Any Node host that runs `node server.js` with a writable `DATA_DIR`:
+
+```bash
+DATA_DIR=/var/lib/phishdesk PORT=8080 NODE_ENV=production npm start
+```
+
+The demo runs on **Embarko** as a Node service at
+`https://phishdesk-forensics.embarko.app`. Docker, Fly, Railway and a plain VM
+all work the same way: set `DATA_DIR`, keep the process alive, put a TLS proxy in
+front. If you run more than one instance, move the report store off the local
+filesystem and the rate limiter onto a shared store — see *Known limits*.
+
+## API
+
+All responses are JSON. Errors are always
+`{"error":{"code","message","requestId","details?"}}` with a matching HTTP status.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/health` | Liveness, server time, version. |
+| `GET` | `/api/samples` | The three built-in samples. |
+| `GET` | `/api/sample/:key` | One sample's raw message. |
+| `POST` | `/api/analyze` | `{ raw, label?, enrich? }` or a raw text body. Full report. |
+| `POST` | `/api/quick` | What the extension calls: `{ from, subject, text, html }`. Compact verdict, reasons, scam category, auth rows, report link. CORS open on this path only. |
+| `GET` | `/api/report/:id` | One report. |
+| `GET` | `/api/report/:id/iocs` | Indicator bundle. |
+| `GET` | `/api/report/:id/export.csv` / `.json` | The same bundle as a download. |
+| `GET` | `/api/history?limit=` | Recent analyses. |
+| `DELETE` | `/api/report/:id` | Delete one report. |
 
 ## Layout
 
 ```
-server.js               Express app: static UI, JSON API, /r/<id> report pages
-lib/parser.js           raw-email parser (folding, Received, auth-results, addresses)
-lib/auth.js             SPF/DKIM/DMARC summary rows with one-line explanations
-lib/links.js            URL extraction, host classification, text/destination mismatch
-lib/homoglyph.js        punycode decoder + homoglyph skeleton folding (no dependencies)
-lib/defang.js           defang / refang URLs and hosts
-lib/attachments.js      attachment extraction and risky-type flags
-lib/enrich.js           redirect following + RDAP domain age (SSRF guards, short timeouts)
-lib/analyzer.js         the weighted-evidence engine and the plain-English explanation
-lib/summary.js          the three-line verdict (evidence narrator + optional model)
-lib/ioc.js              indicator extraction, CSV and JSON bundles
-lib/store.js            JSON history store (atomic writes, no dependencies)
-lib/samples.js          three built-in .example samples
-public/                 SPA: index.html, app.js, style.css, PWA manifest, service worker, icons
-extension/              Chrome MV3 extension (see extension/README.md)
+server.js                 Express app: middleware, API routes, static SPA, boot
+lib/config.js             environment parsing and validation (the only process.env reader)
+lib/http.js               request ids, JSON logging, security headers, rate limit, error handler
+lib/validate.js           input validators used by every endpoint
+lib/parser.js             raw-email parser (folding, Received, auth-results, addresses)
+lib/auth.js               SPF/DKIM/DMARC rows with one-line explanations
+lib/analyzer.js           weighted-evidence engine, verdict, explanation
+lib/scams.js              scam categories, matched lines, safe next step
+lib/summary.js            the three-line verdict (evidence narrator + optional model)
+lib/links.js              URL extraction, host classification, text/destination mismatch
+lib/homoglyph.js          punycode decoder and homoglyph folding, no dependencies
+lib/defang.js             defang / refang URLs and hosts
+lib/attachments.js        attachment extraction and risky-type flags
+lib/enrich.js             redirect following and RDAP age (SSRF guards, short timeouts)
+lib/ioc.js                indicator extraction, CSV and JSON bundles
+lib/store.js              JSON report store (atomic writes)
+lib/samples.js            three built-in .example samples
+public/                   SPA: index.html, app.js, style.css, PWA manifest, service worker, icons
+extension/                Chrome MV3 extension (see extension/README.md)
+corpus/                   labelled samples + labels.json
+test/                     unit tests and the corpus runner
 ```
 
-### API
+## Security
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| `GET` | `/api/health` | Liveness and server time. |
-| `GET` | `/api/samples`, `/api/sample/:key` | The built-in samples. |
-| `POST` | `/api/analyze` | `{ raw, label?, enrich? }` or a raw text body. Returns the full report. |
-| `POST` | `/api/quick` | What the extension calls: `{ from, subject, text, html }`. Returns a compact verdict, the top reasons, the auth rows and a report link. CORS is open on this path only. |
-| `GET` | `/api/report/:id` | One report. |
-| `GET` | `/api/report/:id/iocs` | Indicator bundle as JSON. |
-| `GET` | `/api/report/:id/export.csv` / `export.json` | The same bundle as a download. |
-| `GET` | `/api/history` | Recent analyses. |
-| `DELETE` | `/api/report/:id` | Remove one report. |
+- **SSRF guard.** Only URLs found in the message are fetched, and private,
+  loopback, link-local and reserved addresses are refused (`lib/enrich.js`).
+  Samples use `.example` domains so nothing real is touched.
+- **No stored raw mail.** A message is parsed in memory; only the analysis is
+  written to the store.
+- **Limits on every endpoint:** body size, field length, message size, link
+  enrichment count, and a per-client token bucket (`429` with `Retry-After`).
+- **Security headers** on every response: CSP, `X-Content-Type-Options`,
+  `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, COOP, and HSTS in
+  production.
+- **Reports are unlisted, not private.** Anyone with a `/r/<id>` link can read it.
+  Ids are random 48-bit base64url strings. Do not paste real customer mail into a
+  public deployment.
+- **No secrets in the repo.** The optional model key is environment-only.
 
-## Deploy
+## Known limits
 
-Any Node host that runs `node server.js` and gives it a writable directory:
+Stated plainly, because a README that only lists strengths is marketing:
 
-```bash
-DATA_DIR=/var/lib/phishdesk PORT=8080 npm start
-```
+- **Rate limiting is in-process.** Correct for one instance; behind several
+  replicas each has its own bucket. Move it to Redis (or your proxy) before
+  scaling out.
+- **The report store is a JSON file.** Fine for a demo and a single user; it
+  rewrites the whole file on each save and is capped at 500 reports. Use
+  SQLite/Postgres for real volume.
+- **The corpus is self-authored.** 100% on it is a regression baseline, not a
+  real-world accuracy claim (see *Measured accuracy*).
+- **Link enrichment depends on the network.** Without outbound access, redirect
+  chains and domain ages are simply absent; the verdict then rests on headers,
+  language and link structure.
+- **The extension reads only what the page shows.** Gmail and Outlook web do not
+  expose transport headers, so SPF/DKIM/DMARC read as "not visible in this view"
+  there. Use the app with the raw message for the full check.
 
-On **Embarko** the app is a Node service; upload the project (or connect your AI)
-and it builds and serves it at `https://<name>.embarko.app`. Set `DATA_DIR` to a
-path that survives a redeploy, otherwise history resets. The extension's default
-endpoint is this deployment; `PUBLIC_BASE_URL` can override the origin used in
-links the extension receives.
+## Contributing
 
-## Safety
-
-- No email is ever sent, and no address in a message is contacted.
-- Only URLs found in the message are fetched. Private, loopback, link-local and
-  reserved addresses are refused (SSRF guard in `lib/enrich.js`), and the samples
-  use `.example` domains so nothing real is touched.
-- Uploaded emails are parsed in memory and only the analysis is stored. The raw
-  message is not written to disk.
-- Reports are readable by anyone holding the `/r/<id>` link. Ids are random
-  48-bit base64url strings, not sequential.
+See [CONTRIBUTING.md](CONTRIBUTING.md). Short version: `npm run check` must pass,
+new detections need a corpus sample, and a change that raises false positives on
+`corpus/legit/` will not be merged.
 
 ## Licence
 
-MIT.
+MIT — see [LICENSE](LICENSE).
+
+Built as an entry for the Embarko Student Challenge (December 2026) with AI
+assistance, and maintained as a real tool since.

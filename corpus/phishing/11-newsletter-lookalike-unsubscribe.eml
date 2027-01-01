@@ -1,0 +1,22 @@
+Return-Path: <billing@billing-netflix-account.example>
+Received: from mx.corp.example (mx.corp.example [203.0.113.10])
+	by inbox.example with ESMTPS id 4F2A1
+	for <roychoudhury.124@gmail.com>; Tue, 16 Dec 2026 02:14:55 +0530
+Authentication-Results: mx.corp.example;
+	spf=pass smtp.mailfrom=billing-netflix-account.example;
+	dkim=pass header.d=billing-netflix-account.example;
+	dmarc=pass header.from=billing-netflix-account.example
+From: "Netflix" <info@billing-netflix-account.example>
+To: Reshob Roychoudhury <roychoudhury.124@gmail.com>
+Subject: Your subscription payment failed
+Date: Tue, 16 Dec 2026 02:14:53 +0530
+Message-ID: <nf.7781@billing-netflix-account.example>
+MIME-Version: 1.0
+text/html; charset=UTF-8
+
+<html><body>
+<p>We could not charge your card for this month's subscription.</p>
+<p>Update your payment method within 24 hours to avoid losing access:</p>
+<p><a href="https://billing-netflix-account.example/update">Update payment</a></p>
+<p><a href="https://billing-netflix-account.example/unsubscribe">Unsubscribe</a></p>
+</body></html>

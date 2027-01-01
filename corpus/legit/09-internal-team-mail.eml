@@ -1,0 +1,14 @@
+Return-Path: <reshob@team.example>
+Received: from team-mx.example (team-mx.example [203.0.113.120])
+	by inbox.example with ESMTPS id 99DD; Tue, 16 Dec 2026 00:12:00 +0530
+From: "Reshob Roychoudhury" <reshob@team.example>
+To: Reshob Roychoudhury <roychoudhury.124@gmail.com>
+Subject: Re: standup notes
+Date: Tue, 16 Dec 2026 02:14:53 +0530
+Message-ID: <standup.9911@team.example>
+MIME-Version: 1.0
+text/plain; charset=UTF-8
+
+<p>Adhiraj, notes from standup are in the shared doc. I will pick up the
+payment API retries tomorrow.</p>
+<p>Reshob</p>

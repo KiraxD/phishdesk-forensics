@@ -1,0 +1,35 @@
+Return-Path: <billing@acct-vendor-payments.example>
+Received: from mx.corp.example (mx.corp.example [203.0.113.10])
+	by inbox.example with ESMTPS id 4F2A1
+	for <roychoudhury.124@gmail.com>; Tue, 16 Dec 2026 02:14:55 +0530
+Received: from smtp.acct-vendor-payments.example (acct-vendor-payments.example [192.0.2.44])
+	by acct-vendor-payments.example with ESMTPS id 5511; Tue, 16 Dec 2026 02:10:02 +0530
+Authentication-Results: mx.corp.example;
+	spf=pass smtp.mailfrom=acct-vendor-payments.example;
+	dkim=none;
+	dmarc=none header.from=acct-vendor-payments.example
+From: "Accounts Receivable" <billing@acct-vendor-payments.example>
+Reply-To: "Accounts Receivable" <ar.payments@mailbox-provider.example>
+To: Reshob Roychoudhury <roychoudhury.124@gmail.com>
+Subject: Invoice INV-2026-1187 attached
+Date: Tue, 16 Dec 2026 02:14:53 +0530
+Message-ID: <5511@acct-vendor-payments.example>
+MIME-Version: 1.0
+multipart/mixed; boundary="b=_inv_1"
+
+--b=_inv_1
+Content-Type: text/html; charset=UTF-8
+
+<html><body>
+<p>Please find attached invoice INV-2026-1187 for December services.</p>
+<p>Kindly review and remit payment within 24 hours to avoid a late fee.</p>
+</body></html>
+
+--b=_inv_1
+Content-Type: application/pdf; name="Invoice_INV-2026-1187.pdf.exe"
+Content-Disposition: attachment; filename="Invoice_INV-2026-1187.pdf.exe"
+Content-Transfer-Encoding: base64
+
+TVqQAAMAAAAEAAAA//8AALgAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+
+--b=_inv_1--

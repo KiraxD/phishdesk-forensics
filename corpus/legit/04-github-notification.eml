@@ -1,0 +1,24 @@
+Return-Path: <noreply@github.example>
+Received: from mx.corp.example (mx.corp.example [203.0.113.10])
+	by inbox.example with ESMTPS id 4F2A1
+	for <roychoudhury.124@gmail.com>; Tue, 16 Dec 2026 02:14:55 +0530
+Received: from out-21.smtp.github.example (out-21.smtp.github.example [203.0.113.70])
+	by mx.corp.example with ESMTPS id 44EE; Tue, 16 Dec 2026 03:40:00 +0530
+Authentication-Results: mx.corp.example;
+	spf=pass smtp.mailfrom=github.example;
+	dkim=pass header.d=github.example;
+	dmarc=pass header.from=github.example
+From: "GitHub" <noreply@github.example>
+To: Reshob Roychoudhury <roychoudhury.124@gmail.com>
+Subject: [KiraxD/phishdesk-forensics] New commit on main
+Date: Tue, 16 Dec 2026 02:14:53 +0530
+Message-ID: <out21.4402@github.example>
+List-Unsubscribe: <https://github.example/settings/notifications>
+MIME-Version: 1.0
+text/html; charset=UTF-8
+
+<html><body>
+<p>e4a4a06 pushed to main in KiraxD/phishdesk-forensics.</p>
+<p><a href="https://github.example/KiraxD/phishdesk-forensics/commit/e4a4a06">View commit</a></p>
+<p><a href="https://github.example/settings/notifications">Manage notifications</a></p>
+</body></html>
