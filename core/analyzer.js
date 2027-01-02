@@ -32,6 +32,7 @@ import { evaluateHistory } from "./history.js";
 import { htmlToText } from "./mime.js";
 import { withoutAdvice } from "./advice.js";
 import { readQr } from "./qr.js";
+import { strip, fold, hiddenInWords } from "./disguise.js";
 
 // ---- language patterns ----
 
@@ -131,7 +132,7 @@ export const WEIGHTS = {
   freshDomain30: 14,
   freshDomain90: 7,
   brandSubdomain: 28,
-  sharedHostLink: 12,
+  sharedHostLink: 6,
   sharedHostLure: 24,
   formPageLink: 4,
   formPageLure: 26,
@@ -149,6 +150,8 @@ export const WEIGHTS = {
   doubleExtensionAttachment: 32,
   macroAttachment: 16,
   rtlAttachment: 20,
+  pageAttachment: 20,
+  profileAttachment: 28,
   typeMismatchAttachment: 12,
   // content
   pressurePerHit: 5,
@@ -157,6 +160,10 @@ export const WEIGHTS = {
   credentialRequestHigh: 28,
   credentialRequestWithLink: 12,
   becRequest: 22,
+  splitWordsHeader: 26,
+  splitWordsBody: 16,
+  randomFiller: 10,
+  senderNoDomain: 10,
   brandClaim: 16,
   obfuscatedBody: 9,
   hiddenText: 3,
@@ -203,6 +210,8 @@ export const WEIGHTS = {
   knownBadPath: 12,
   // the whole Received chain together can never add more than this
   transportCap: 10,
+  // a message needs one finding of at least this weight to be called suspicious
+  solidSign: 10,
   // sender history held on this device
   firstContact: 2,
   senderDomainChanged: 12,
@@ -282,7 +291,9 @@ export function analyze(raw, enrich = {}, opts = {}) {
   const rdap = enrich.rdap || {};
 
   // A message of several hundred KB is padding; the ask is in the first part.
-  const bodyText = htmlToText(p.body.slice(0, 400_000)).slice(0, 60_000);
+  const shownText = htmlToText(p.body.slice(0, 400_000)).slice(0, 60_000);
+  const originalText = strip(shownText);
+  const bodyText = fold(originalText); // what it reads as, whatever it is spelled with
   // What the message asks for, without the sentences that warn against it.
   const askText = withoutAdvice(bodyText);
   const haystack = (p.subject + "\n" + bodyText).toLowerCase();
@@ -447,7 +458,7 @@ export function analyze(raw, enrich = {}, opts = {}) {
   let displaySpoof = false;
   let freeMailClaim = false;
   if (p.from?.display) {
-    const disp = p.from.display;
+    const disp = fold(p.from.display);
     const dispLower = disp.toLowerCase();
 
     // Which brand does the display name invoke? Skip a brand the sending domain
@@ -475,7 +486,7 @@ export function analyze(raw, enrich = {}, opts = {}) {
       }
     }
 
-    const dispAddr = dispLower.match(/[^\s]+@[^\s]+/);
+    const dispAddr = dispLower.match(/[^\s@]+@[^\s@]+\.[a-z]{2,}/);
     if (dispAddr && p.from.address && !dispAddr[0].includes(fromDomain)) {
       findings.push(mkFinding({
         id: "id-displayname-fakeaddr", category: "identity",
@@ -503,6 +514,17 @@ export function analyze(raw, enrich = {}, opts = {}) {
       }));
       freeMailClaim = true;
     }
+  }
+
+  // An address whose domain has no ending cannot receive a reply at all.
+  if (p.from?.address && !p.from.address.startsWith("(") && fromDomain && !fromDomain.includes(".") && p.received.length) {
+    findings.push(mkFinding({
+      id: "id-sender-no-domain", category: "identity",
+      title: `Sender address is not a real one: ${p.from.address}`,
+      detail: `"${fromDomain}" is not an internet domain, so nobody can write back to this address. Working mail systems do not send like that.`,
+      weight: WEIGHTS.senderNoDomain,
+      evidence: headerEvidence(p.from.header, fromDomain),
+    }));
   }
 
   // Sender domain: how old is it, and what does its shape say.
@@ -650,7 +672,11 @@ export function analyze(raw, enrich = {}, opts = {}) {
         id: `link-brandsub-${l.host}`, category: "links",
         title: `Brand used as a subdomain of someone else's domain: ${l.host}`,
         detail: `The host reads as ${bs.name} but the registrable domain is ${bs.registrable}, which belongs to whoever registered it — not to ${bs.name} (${bs.domain}). Everything to the left of a domain is free text: "${bs.brand}." in front of a domain is decoration, and the domain is where the click lands.`,
-        weight: WEIGHTS.brandSubdomain,
+        // "paypal.com.verify.example" spells out the real address to be mistaken
+        // for it. A bare word in front, like a news site's "apple." section, is
+        // common and counts fully only next to account talk.
+        weight: BRANDS.some((b) => b.domains.some((d) => `.${l.host}`.includes(`.${d}.`) || l.host.includes(`-${d}.`)))
+          || ACCOUNT_TALK.test(`${p.subject}\n${bodyText.slice(0, 1500)}`) || noEnvelope ? WEIGHTS.brandSubdomain : 8,
         evidence: { kind: "url", ref: l.url, text: `${l.host}\nregistrable domain: ${bs.registrable}`, note: `${bs.name} owns ${bs.domain}` },
       }));
     }
@@ -686,7 +712,9 @@ export function analyze(raw, enrich = {}, opts = {}) {
         id: `link-textmismatch-${l.host}`, category: "links",
         title: `Link text hides its real destination`,
         detail: `The link is displayed as "${l.text}" (host ${l.mismatch.shownHost}) but actually points to ${l.mismatch.realHost}. The visible text and the href disagree.`,
-        weight: WEIGHTS.textDestMismatch,
+        // Newsletters print one address and link through a click counter, so a
+        // mismatch is only strong when the printed address is a known brand's.
+        weight: brandForHost(l.mismatch.shownHost) || isBankIn(l.mismatch.shownHost) ? WEIGHTS.textDestMismatch : 6,
         evidence: { kind: "url", ref: l.url, text: `shown: ${l.mismatch.shownHost}\nreal:  ${l.mismatch.realHost}` },
       }));
     }
@@ -697,7 +725,7 @@ export function analyze(raw, enrich = {}, opts = {}) {
         detail: `The words on the link say ${l.anchorBrand.brands.join(" / ")}; the link itself goes to ${l.anchorBrand.realHost}. Anchor text is what a reader trusts and the href is what runs, and this link makes them disagree.`,
         // A news link that mentions a brand is ordinary. It matters when the
         // message is also talking about the reader's account.
-        weight: !mailingList && ACCOUNT_TALK.test(`${p.subject}\n${bodyText.slice(0, 2000)}`) ? WEIGHTS.anchorBrandMismatch : 4,
+        weight: !mailingList && links.length <= 12 && ACCOUNT_TALK.test(`${p.subject}\n${bodyText.slice(0, 2000)}`) ? WEIGHTS.anchorBrandMismatch : 4,
         evidence: { kind: "url", ref: l.url, text: `shown: ${l.text.slice(0, 90)}\nreal:  ${l.anchorBrand.realHost}` },
       }));
     }
@@ -783,12 +811,12 @@ export function analyze(raw, enrich = {}, opts = {}) {
   // does not write about *your* account.
   let brandClaim = null;
   if (!displaySpoof && !senderImpersonates && !mailingList && (fromDomain || links.length)) {
-    const opening = `${p.subject}\n${bodyText.slice(0, 500)}`;
+    const opening = `${fold(p.subject)}\n${bodyText.slice(0, 500)}`;
     const named = brandsInText(opening).filter((b) => !AMBIGUOUS_BRANDS.has(b.brand));
     // A host that carries the brand's own name is judged by the domain rules.
     const wears = (host, b) => String(host).split(/[.-]/).includes(b.brand);
     const owned = named.some((b) => [fromDomain, ...links.map((l) => l.host)].some((h) => h && (isBrandDomain(h, b) || wears(h, b))));
-    if (named.length && !owned && links.length && ACCOUNT_TALK.test(opening)) {
+    if (named.length && !owned && links.length && links.length <= 15 && ACCOUNT_TALK.test(opening)) {
       brandClaim = named[0];
       findings.push(mkFinding({
         id: "id-brand-claim", category: "identity",
@@ -820,6 +848,18 @@ export function analyze(raw, enrich = {}, opts = {}) {
         title: `Executable attachment: ${a.name}`,
         detail: `"${a.name}" is a directly executable file type (.${a.ext}). Legitimate business email rarely attaches executables.`,
         weight: WEIGHTS.executableAttachment,
+        evidence: { kind: "attachment", ref: a.name, line: a.line, text: a.rawLine },
+      }));
+    }
+    if (a.flags.includes("web-page") || a.flags.includes("device-profile")) {
+      const profile = a.flags.includes("device-profile");
+      findings.push(mkFinding({
+        id: `att-${profile ? "profile" : "page"}-${a.name}`, category: "attachments",
+        title: profile ? `Attachment changes iPhone settings: ${a.name}` : `Web page sent as an attachment: ${a.name}`,
+        detail: profile
+          ? "A .mobileconfig file installs settings that can redirect your traffic or mail. Only an employer's IT team has a reason to send one, and they say so first."
+          : "Opening it shows a page from your own device, where link checks and the browser's warnings do not apply. Fake login pages are often sent this way.",
+        weight: profile ? WEIGHTS.profileAttachment : WEIGHTS.pageAttachment,
         evidence: { kind: "attachment", ref: a.name, line: a.line, text: a.rawLine },
       }));
     }
@@ -891,7 +931,7 @@ export function analyze(raw, enrich = {}, opts = {}) {
       title: `Message asks the reader to supply a secret (${term.toLowerCase()})`,
       detail: `The message asks the reader to enter or confirm "${term.toLowerCase()}"${withLink ? " through a link in the message" : ""}. No legitimate service asks for ${highSensitivity ? "a card number, one-time code or account credential" : "a password or one-time code"} by email; this is the payload of most credential phishing.`,
       weight: (highSensitivity ? WEIGHTS.credentialRequestHigh : WEIGHTS.credentialRequest)
-        + (withLink ? WEIGHTS.credentialRequestWithLink : 0),
+        + (withLink ? WEIGHTS.credentialRequestWithLink : 0) - (mailingList ? 20 : 0),
       evidence: { kind: "text", ref: "body", text: (askText.match(new RegExp(`[^.]{0,80}${SECRET}[^.]{0,40}`, "i")) || [])[0] || term },
     }));
   }
@@ -903,8 +943,32 @@ export function analyze(raw, enrich = {}, opts = {}) {
       id: "content-bec", category: "content",
       title: `Business email compromise pattern (${becHits.join(", ")})`,
       detail: `The message asks for money or payment details moved by conversation (${becHits.join(", ")}). ${replyDomain && registrableDomain(replyDomain) !== registrableDomain(fromDomain) ? "Replies are routed to a different domain, which is how the fraudster keeps the thread." : "This is the shape of invoice and CEO fraud, not of a normal transaction."}`,
-      weight: WEIGHTS.becRequest,
+      weight: mailingList || (bulk && allPass) ? 6 : WEIGHTS.becRequest,
       evidence: { kind: "text", ref: "body", text: becHits.join(", ") },
+    }));
+  }
+
+  // A name or subject with something invisible inside its words was built to get
+  // past a filter. Nobody types that by accident.
+  const hiddenHere = p.disguised ? p.disguised.name + p.disguised.subject : 0;
+  const hiddenInBody = hiddenInWords(shownText);
+  if (hiddenHere || hiddenInBody >= 4) {
+    findings.push(mkFinding({
+      id: "content-split-words", category: "content",
+      title: hiddenHere ? "Invisible characters inside the sender name or subject" : `Invisible characters inside ${hiddenInBody} words`,
+      detail: "Characters that draw nothing were placed in the middle of words. You read a normal name; a filter sees broken pieces. The only use for that is to avoid being recognised.",
+      weight: hiddenHere ? WEIGHTS.splitWordsHeader : WEIGHTS.splitWordsBody,
+      evidence: { kind: "text", ref: hiddenHere ? "From and Subject" : "body", text: hiddenHere ? `reads as: ${p.from?.display || ""} | ${p.subject}` : bodyText.slice(0, 160) },
+    }));
+  }
+  const noise = bodyText.match(/(?:^|\s)(?=\S*\d)(?=\S*[a-z])(?=\S*[A-Z])[A-Za-z0-9]{100,}(?=\s|$)/);
+  if (noise) {
+    findings.push(mkFinding({
+      id: "content-random-filler", category: "content",
+      title: "Long random filler in the text",
+      detail: "The message carries a long run of random letters and digits that means nothing to a reader. Bulk senders add it so that no two copies look the same to a spam filter.",
+      weight: WEIGHTS.randomFiller,
+      evidence: { kind: "text", ref: "body", text: noise[0].trim().slice(0, 80) + "…" },
     }));
   }
 
@@ -956,6 +1020,7 @@ export function analyze(raw, enrich = {}, opts = {}) {
   const bodyFacts = analyzeContent({
     parsed: p,
     bodyText,
+    originalText,
     askText,
     html: p.body,
     subject: p.subject,
@@ -1152,19 +1217,20 @@ export function analyze(raw, enrich = {}, opts = {}) {
   // Phishing asks for a secret; a scam asks for money, a payment or a decision.
   // The category is named so the report can say what kind of message this is,
   // with the lines that triggered it, rather than only "suspicious".
-  const scam = detectScams({ subject: p.subject, bodyText: askText });
+  const scam = detectScams({ subject: fold(p.subject), bodyText: askText });
   if (scam.primary) {
     const p0 = scam.primary;
     // A decisive single hit (a fee to join, a request to approve a UPI collect,
     // a demand for crypto) makes the category conclusive on its own.
     const decisive = p0.hits.some((h) => h.weight >= 12);
-    // One ordinary-looking phrase is a reason to look twice, not a verdict.
+    // One ordinary-looking phrase is a reason to look twice, not a verdict,
     const lone = p0.hits.length === 1 && p0.hits[0].weight < 13;
-    const weight = lone
-      ? 20
-      : decisive
+    const full = lone ? 20 : decisive
       ? Math.max(34, Math.min(40, Math.round(p0.score * 0.7)))
       : Math.max(22, Math.min(34, Math.round(p0.score * 0.7)));
+    // In a long newsletter or a list thread some phrase always matches by chance.
+    const diluted = mailingList || (bulk && bodyText.length > 3000) || bodyText.length > 8000 || links.length > 25;
+    const weight = diluted ? Math.round(full * 0.35) : full;
     findings.push(mkFinding({
       id: `scam-${p0.key}`, category: "scam",
       title: `Scam pattern: ${p0.name}`,
@@ -1231,12 +1297,16 @@ export function analyze(raw, enrich = {}, opts = {}) {
     if (f.category !== "links" || f.weight <= 0) continue;
     const kind = f.id.split("-")[1];
     seenKinds[kind] = (seenKinds[kind] || 0) + 1;
-    if (seenKinds[kind] > 2) f.weight = 0;
+    if (seenKinds[kind] > (kind === "tld" ? 1 : 2)) f.weight = 0;
   }
 
   const positive = findings.filter((f) => f.weight > 0).reduce((s, f) => s + f.weight, 0);
   const negative = findings.filter((f) => f.weight < 0).reduce((s, f) => s + f.weight, 0);
-  const net = Math.round(positive + negative);
+  // Small oddities pile up in any long newsletter. However many there are, they do
+  // not make a message suspicious unless at least one sign means something alone.
+  const solid = findings.some((f) => f.weight >= WEIGHTS.solidSign);
+  const sum = Math.round(positive + negative);
+  const net = solid ? sum : Math.min(sum, 17);
 
   // Thresholds calibrated against corpus/ (see test/run-corpus.mjs): 45 and 18
   // sit between the highest legitimate score and the lowest phishing score.

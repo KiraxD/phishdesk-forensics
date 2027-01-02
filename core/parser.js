@@ -4,6 +4,7 @@
 // cite the precise source line. No network, no dependencies.
 
 import { readBody, decodeWords } from "./mime.js";
+import { strip, hiddenInWords } from "./disguise.js";
 
 /**
  * Normalise line endings and split a raw message into an array of lines.
@@ -250,7 +251,7 @@ export function parseEmail(raw) {
   const dateH = first("date");
   const msgIdH = first("message-id");
 
-  const from = fromH ? { ...parseAddress(fromH.value), display: decodeEncodedWords(parseAddress(fromH.value).display), header: fromH } : null;
+  const from = fromH ? { ...parseAddress(fromH.value), display: strip(decodeEncodedWords(parseAddress(fromH.value).display)), header: fromH } : null;
   const replyTo = replyToH ? { ...parseAddress(replyToH.value), header: replyToH } : null;
   const returnPath = returnPathH ? { ...parseAddress(returnPathH.value), header: returnPathH } : null;
 
@@ -288,7 +289,11 @@ export function parseEmail(raw) {
     returnPath,
     to: toH ? parseAddressList(toH.value) : [],
     toHeader: toH,
-    subject: subjectH ? decodeEncodedWords(subjectH.value) : "",
+    subject: subjectH ? strip(decodeEncodedWords(subjectH.value)) : "",
+    disguised: {
+      name: fromH ? hiddenInWords(decodeEncodedWords(parseAddress(fromH.value).display)) : 0,
+      subject: subjectH ? hiddenInWords(decodeEncodedWords(subjectH.value)) : 0,
+    },
     subjectHeader: subjectH,
     date: dateH ? dateH.value : "",
     dateHeader: dateH,

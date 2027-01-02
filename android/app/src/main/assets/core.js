@@ -246,6 +246,188 @@ ${text}` : html : text, text, html, decoded: true };
     return decodeEntities(s).replace(/\r/g, "").replace(/\n[ \t]*\n/g, "").replace(/[^\S\u0001]+/g, " ").replace(/ ?(?:\u0001 ?)+/g, "\n\n").trim();
   }
 
+  // core/homoglyph.js
+  var BASIC = 36;
+  var TMIN = 1;
+  var TMAX = 26;
+  var SKEW = 38;
+  var DAMP = 700;
+  var INITIAL_BIAS = 72;
+  var INITIAL_N = 128;
+  var DELIMITER = "-";
+  function adapt(delta, numPoints, firstTime) {
+    let d = firstTime ? Math.floor(delta / DAMP) : delta >> 1;
+    d += Math.floor(d / numPoints);
+    let k = 0;
+    while (d > (BASIC - TMIN) * TMAX >> 1) {
+      d = Math.floor(d / (BASIC - TMIN));
+      k += BASIC;
+    }
+    return Math.floor(k + (BASIC - TMIN + 1) * d / (d + SKEW));
+  }
+  function basicToDigit(code) {
+    if (code >= 48 && code <= 57) return code - 22;
+    if (code >= 65 && code <= 90) return code - 65;
+    if (code >= 97 && code <= 122) return code - 97;
+    return BASIC;
+  }
+  function decodeLabel(input) {
+    const output = [];
+    let basic = input.lastIndexOf(DELIMITER);
+    if (basic < 0) basic = 0;
+    for (let j = 0; j < basic; j++) {
+      if (input.charCodeAt(j) >= 128) return input;
+      output.push(input.charCodeAt(j));
+    }
+    let idx = basic > 0 ? basic + 1 : 0;
+    let n = INITIAL_N;
+    let bias = INITIAL_BIAS;
+    let i = 0;
+    while (idx < input.length) {
+      const oldi = i;
+      let w = 1;
+      for (let k = BASIC; ; k += BASIC) {
+        if (idx >= input.length) return input;
+        const digit = basicToDigit(input.charCodeAt(idx++));
+        if (digit >= BASIC) return input;
+        i += digit * w;
+        const t = k <= bias ? TMIN : k >= bias + TMAX ? TMAX : k - bias;
+        if (digit < t) break;
+        w *= BASIC - t;
+      }
+      const out = output.length + 1;
+      bias = adapt(i - oldi, out, oldi === 0);
+      n += Math.floor(i / out);
+      i %= out;
+      output.splice(i++, 0, n);
+    }
+    try {
+      return String.fromCodePoint(...output);
+    } catch {
+      return input;
+    }
+  }
+  function punycodeToUnicode(host) {
+    return String(host || "").split(".").map((label) => {
+      const lower = label.toLowerCase();
+      if (!lower.startsWith("xn--")) return label;
+      return decodeLabel(lower.slice(4));
+    }).join(".");
+  }
+  var HOMOGLYPHS = {
+    // Armenian, and the rarer Cyrillic letters
+    "\u0578": "n",
+    "\u057D": "u",
+    "\u0585": "o",
+    "\u0570": "h",
+    "\u0581": "g",
+    "\u0566": "q",
+    "\u04CF": "l",
+    "\u051B": "q",
+    "\u051D": "w",
+    "\u0461": "w",
+    "\u04AF": "y",
+    "\u0442": "t",
+    // Cyrillic
+    "\u0430": "a",
+    "\u0435": "e",
+    "\u043E": "o",
+    "\u0440": "p",
+    "\u0441": "c",
+    "\u0443": "y",
+    "\u0445": "x",
+    "\u0455": "s",
+    "\u0456": "i",
+    "\u0458": "j",
+    "\u04BB": "h",
+    "\u0501": "d",
+    "\u0261": "g",
+    "\u043A": "k",
+    "\u043C": "m",
+    "\u043D": "h",
+    "\u0442": "t",
+    "\u0432": "b",
+    "\u0433": "r",
+    "\u0457": "i",
+    // Greek
+    "\u03B1": "a",
+    "\u03BF": "o",
+    "\u03B9": "i",
+    "\u03BA": "k",
+    "\u03BD": "v",
+    "\u03C1": "p",
+    "\u03C4": "t",
+    "\u03C5": "u",
+    "\u03B5": "e",
+    "\u03C7": "x",
+    "\u03B7": "n",
+    "\u03B3": "y",
+    "\u03C3": "o",
+    "\u03B2": "b",
+    "\u03BC": "u",
+    // Latin extensions and common confusables
+    "\u0131": "i",
+    "\xED": "i",
+    "\xE9": "e",
+    "\xE8": "e",
+    "\xEA": "e",
+    "\xE0": "a",
+    "\xE1": "a",
+    "\xF6": "o",
+    "\xF8": "o",
+    "\u0161": "s",
+    "\u017E": "z",
+    "\u0107": "c",
+    "\xFC": "u"
+  };
+  function skeleton(input) {
+    const mapped = Array.from(String(input || "").toLowerCase()).map((ch) => HOMOGLYPHS[ch] || ch).join("");
+    return mapped.replace(/rn/g, "m").replace(/0/g, "o").replace(/1/g, "l").replace(/3/g, "e").replace(/4/g, "a").replace(/5/g, "s").replace(/7/g, "t").replace(/[^a-z]/g, "");
+  }
+  function detectHomoglyph(host, brands) {
+    const h = String(host || "").toLowerCase();
+    if (!h) return null;
+    const shown = punycodeToUnicode(h);
+    const nonAscii = /[^\u0000-\u00ff]/.test(shown);
+    if (!nonAscii) return null;
+    const tokens = shown.split(".").flatMap((label) => label.split("-")).filter(Boolean);
+    for (const b of brands) {
+      const brandSkeleton = skeleton(b.brand);
+      if (!brandSkeleton) continue;
+      for (const token of tokens) {
+        if (skeleton(token) === brandSkeleton) {
+          const owned = [b.domain, ...b.domains || []].filter(Boolean);
+          if (owned.some((d) => h === d || h.endsWith("." + d))) continue;
+          const genuine = b.domain || (Array.isArray(b.domains) ? b.domains[0] : "");
+          return { brand: b.brand, domain: genuine, shown, skeleton: skeleton(token) };
+        }
+      }
+    }
+    return null;
+  }
+
+  // core/disguise.js
+  var INVISIBLE = /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff\u{e0000}-\u{e0fff}]/gu;
+  var LATIN_JOINERS = /(?<=[A-Za-z])[\u200c\u200d]+(?=[A-Za-z])/g;
+  var INSIDE_WORD = /\p{L}(?:[\u034f\u200b\u2060-\u2064\ufeff\u{e0000}-\u{e0fff}]|(?<=[A-Za-z])[\u200c\u200d](?=[A-Za-z]))+\p{L}/gu;
+  var STYLED = /[\u{1d400}-\u{1d7ff}\uff21-\uff3a\uff41-\uff5a]/gu;
+  function hiddenInWords(text) {
+    return (String(text || "").match(INSIDE_WORD) || []).length;
+  }
+  function strip(text) {
+    return String(text || "").replace(LATIN_JOINERS, "").replace(INVISIBLE, "").replace(STYLED, (c) => c.normalize("NFKC"));
+  }
+  function fold(text) {
+    const t = String(text || "");
+    const foreign = (t.match(/[\u0370-\u058f]/g) || []).length;
+    if (!foreign || (t.match(/[a-z]/gi) || []).length < foreign) return t;
+    return t.replace(/[\u0370-\u058f]/g, (c) => {
+      const low = c.toLowerCase();
+      const to = HOMOGLYPHS[low];
+      return to ? c === low ? to : to.toUpperCase() : c;
+    });
+  }
+
   // core/parser.js
   function splitLines(raw) {
     return raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
@@ -422,7 +604,7 @@ ${text}`);
     const subjectH = first("subject");
     const dateH = first("date");
     const msgIdH = first("message-id");
-    const from = fromH ? { ...parseAddress(fromH.value), display: decodeEncodedWords(parseAddress(fromH.value).display), header: fromH } : null;
+    const from = fromH ? { ...parseAddress(fromH.value), display: strip(decodeEncodedWords(parseAddress(fromH.value).display)), header: fromH } : null;
     const replyTo = replyToH ? { ...parseAddress(replyToH.value), header: replyToH } : null;
     const returnPath = returnPathH ? { ...parseAddress(returnPathH.value), header: returnPathH } : null;
     const received = all("received").map((h) => ({ ...parseReceived(h.value), header: h }));
@@ -452,7 +634,11 @@ ${text}`);
       returnPath,
       to: toH ? parseAddressList(toH.value) : [],
       toHeader: toH,
-      subject: subjectH ? decodeEncodedWords(subjectH.value) : "",
+      subject: subjectH ? strip(decodeEncodedWords(subjectH.value)) : "",
+      disguised: {
+        name: fromH ? hiddenInWords(decodeEncodedWords(parseAddress(fromH.value).display)) : 0,
+        subject: subjectH ? hiddenInWords(decodeEncodedWords(subjectH.value)) : 0
+      },
       subjectHeader: subjectH,
       date: dateH ? dateH.value : "",
       dateHeader: dateH,
@@ -485,153 +671,6 @@ ${text}`);
     return String(value || "").replace(/\[\.\]/g, ".").replace(/\(\.\)/g, ".").replace(/^hxxps:\/\//i, "https://").replace(/^hxxp:\/\//i, "http://");
   }
 
-  // core/homoglyph.js
-  var BASIC = 36;
-  var TMIN = 1;
-  var TMAX = 26;
-  var SKEW = 38;
-  var DAMP = 700;
-  var INITIAL_BIAS = 72;
-  var INITIAL_N = 128;
-  var DELIMITER = "-";
-  function adapt(delta, numPoints, firstTime) {
-    let d = firstTime ? Math.floor(delta / DAMP) : delta >> 1;
-    d += Math.floor(d / numPoints);
-    let k = 0;
-    while (d > (BASIC - TMIN) * TMAX >> 1) {
-      d = Math.floor(d / (BASIC - TMIN));
-      k += BASIC;
-    }
-    return Math.floor(k + (BASIC - TMIN + 1) * d / (d + SKEW));
-  }
-  function basicToDigit(code) {
-    if (code >= 48 && code <= 57) return code - 22;
-    if (code >= 65 && code <= 90) return code - 65;
-    if (code >= 97 && code <= 122) return code - 97;
-    return BASIC;
-  }
-  function decodeLabel(input) {
-    const output = [];
-    let basic = input.lastIndexOf(DELIMITER);
-    if (basic < 0) basic = 0;
-    for (let j = 0; j < basic; j++) {
-      if (input.charCodeAt(j) >= 128) return input;
-      output.push(input.charCodeAt(j));
-    }
-    let idx = basic > 0 ? basic + 1 : 0;
-    let n = INITIAL_N;
-    let bias = INITIAL_BIAS;
-    let i = 0;
-    while (idx < input.length) {
-      const oldi = i;
-      let w = 1;
-      for (let k = BASIC; ; k += BASIC) {
-        if (idx >= input.length) return input;
-        const digit = basicToDigit(input.charCodeAt(idx++));
-        if (digit >= BASIC) return input;
-        i += digit * w;
-        const t = k <= bias ? TMIN : k >= bias + TMAX ? TMAX : k - bias;
-        if (digit < t) break;
-        w *= BASIC - t;
-      }
-      const out = output.length + 1;
-      bias = adapt(i - oldi, out, oldi === 0);
-      n += Math.floor(i / out);
-      i %= out;
-      output.splice(i++, 0, n);
-    }
-    try {
-      return String.fromCodePoint(...output);
-    } catch {
-      return input;
-    }
-  }
-  function punycodeToUnicode(host) {
-    return String(host || "").split(".").map((label) => {
-      const lower = label.toLowerCase();
-      if (!lower.startsWith("xn--")) return label;
-      return decodeLabel(lower.slice(4));
-    }).join(".");
-  }
-  var HOMOGLYPHS = {
-    // Cyrillic
-    "\u0430": "a",
-    "\u0435": "e",
-    "\u043E": "o",
-    "\u0440": "p",
-    "\u0441": "c",
-    "\u0443": "y",
-    "\u0445": "x",
-    "\u0455": "s",
-    "\u0456": "i",
-    "\u0458": "j",
-    "\u04BB": "h",
-    "\u0501": "d",
-    "\u0261": "g",
-    "\u043A": "k",
-    "\u043C": "m",
-    "\u043D": "h",
-    "\u0442": "t",
-    "\u0432": "b",
-    "\u0433": "r",
-    "\u0457": "i",
-    // Greek
-    "\u03B1": "a",
-    "\u03BF": "o",
-    "\u03B9": "i",
-    "\u03BA": "k",
-    "\u03BD": "v",
-    "\u03C1": "p",
-    "\u03C4": "t",
-    "\u03C5": "u",
-    "\u03B5": "e",
-    "\u03C7": "x",
-    "\u03B7": "n",
-    "\u03B3": "y",
-    "\u03C3": "o",
-    "\u03B2": "b",
-    "\u03BC": "u",
-    // Latin extensions and common confusables
-    "\u0131": "i",
-    "\xED": "i",
-    "\xE9": "e",
-    "\xE8": "e",
-    "\xEA": "e",
-    "\xE0": "a",
-    "\xE1": "a",
-    "\xF6": "o",
-    "\xF8": "o",
-    "\u0161": "s",
-    "\u017E": "z",
-    "\u0107": "c",
-    "\xFC": "u"
-  };
-  function skeleton(input) {
-    const mapped = Array.from(String(input || "").toLowerCase()).map((ch) => HOMOGLYPHS[ch] || ch).join("");
-    return mapped.replace(/rn/g, "m").replace(/0/g, "o").replace(/1/g, "l").replace(/3/g, "e").replace(/4/g, "a").replace(/5/g, "s").replace(/7/g, "t").replace(/[^a-z]/g, "");
-  }
-  function detectHomoglyph(host, brands) {
-    const h = String(host || "").toLowerCase();
-    if (!h) return null;
-    const shown = punycodeToUnicode(h);
-    const nonAscii = /[^\u0000-\u00ff]/.test(shown);
-    if (!nonAscii) return null;
-    const tokens = shown.split(".").flatMap((label) => label.split("-")).filter(Boolean);
-    for (const b of brands) {
-      const brandSkeleton = skeleton(b.brand);
-      if (!brandSkeleton) continue;
-      for (const token of tokens) {
-        if (skeleton(token) === brandSkeleton) {
-          const owned = [b.domain, ...b.domains || []].filter(Boolean);
-          if (owned.some((d) => h === d || h.endsWith("." + d))) continue;
-          const genuine = b.domain || (Array.isArray(b.domains) ? b.domains[0] : "");
-          return { brand: b.brand, domain: genuine, shown, skeleton: skeleton(token) };
-        }
-      }
-    }
-    return null;
-  }
-
   // core/brands.js
   var BRANDS = [
     // global tech and consumer
@@ -662,7 +701,27 @@ ${text}`);
     { brand: "coinbase", name: "Coinbase", domains: ["coinbase.com"], kind: "crypto" },
     { brand: "binance", name: "Binance", domains: ["binance.com"], kind: "crypto" },
     { brand: "metamask", name: "MetaMask", domains: ["metamask.io"], kind: "crypto" },
+    { brand: "ledger", name: "Ledger", domains: ["ledger.com"], kind: "crypto" },
+    { brand: "trustwallet", name: "Trust Wallet", domains: ["trustwallet.com"], kind: "crypto" },
+    { brand: "trezor", name: "Trezor", domains: ["trezor.io"], kind: "crypto" },
+    { brand: "kraken", name: "Kraken", domains: ["kraken.com"], kind: "crypto" },
+    { brand: "pancakeswap", name: "PancakeSwap", domains: ["pancakeswap.finance"], kind: "crypto" },
+    { brand: "electrum", name: "Electrum", domains: ["electrum.org"], kind: "crypto" },
+    { brand: "mcafee", name: "McAfee", domains: ["mcafee.com"], kind: "tech" },
+    { brand: "norton", name: "Norton", domains: ["norton.com", "nortonlifelock.com"], kind: "tech" },
+    { brand: "protonmail", name: "Proton Mail", domains: ["proton.me", "protonmail.com"], kind: "tech" },
+    { brand: "turbotax", name: "TurboTax", domains: ["intuit.com", "turbotax.com"], aliases: ["intuit"], kind: "tech" },
+    { brand: "ikea", name: "IKEA", domains: ["ikea.com", "ikea.in"], kind: "retail" },
+    { brand: "shein", name: "SHEIN", domains: ["shein.com", "shein.in"], kind: "retail" },
+    { brand: "lidl", name: "Lidl", domains: ["lidl.com", "lidl.de"], kind: "retail" },
+    { brand: "costco", name: "Costco", domains: ["costco.com"], kind: "retail" },
+    { brand: "walmart", name: "Walmart", domains: ["walmart.com"], kind: "retail" },
+    { brand: "cocacola", name: "Coca-Cola", domains: ["coca-cola.com", "coca-colacompany.com"], aliases: ["coca-cola"], kind: "retail" },
+    { brand: "louisvuitton", name: "Louis Vuitton", domains: ["louisvuitton.com"], kind: "retail" },
+    { brand: "tatamotors", name: "Tata Motors", domains: ["tatamotors.com"], kind: "retail" },
+    { brand: "jiomart", name: "JioMart", domains: ["jiomart.com"], kind: "retail" },
     // US banking and payments
+    { brand: "schwab", name: "Charles Schwab", domains: ["schwab.com"], kind: "bank" },
     { brand: "chase", name: "Chase", domains: ["chase.com"], kind: "bank" },
     { brand: "wellsfargo", name: "Wells Fargo", domains: ["wellsfargo.com"], kind: "bank" },
     { brand: "bankofamerica", name: "Bank of America", domains: ["bankofamerica.com"], aliases: ["bofa"], kind: "bank" },
@@ -1286,6 +1345,8 @@ ${text}`);
     "xml",
     "json"
   ]);
+  var PAGE_EXT = /* @__PURE__ */ new Set(["html", "htm", "shtml", "xhtml", "mht", "svg"]);
+  var PROFILE_EXT = /* @__PURE__ */ new Set(["mobileconfig"]);
   var MACRO_EXT = /* @__PURE__ */ new Set(["docm", "xlsm", "pptm", "dotm", "xlsb"]);
   var TYPE_FAMILY = {
     "application/pdf": ["pdf"],
@@ -1315,6 +1376,8 @@ ${text}`);
     const ext = parts.length > 1 ? parts[parts.length - 1] : "";
     if (EXECUTABLE_EXT.has(ext)) flags.push("executable");
     if (MACRO_EXT.has(ext)) flags.push("macro-enabled");
+    if (PAGE_EXT.has(ext)) flags.push("web-page");
+    if (PROFILE_EXT.has(ext)) flags.push("device-profile");
     if (parts.length >= 3) {
       const prev = parts[parts.length - 2];
       if (DOCUMENT_EXT.has(prev) && (EXECUTABLE_EXT.has(ext) || MACRO_EXT.has(ext))) {
@@ -1503,6 +1566,10 @@ ${text}`);
         { re: /\b(?:you(?:'ve| have)? won|congratulations[^.]{0,30}\bwon|lucky (?:winner|draw)|jackpot)\b/i, label: "you have won", w: 12 },
         { re: /\b(?:lottery|lucky draw|kbc|prize money|mega prize)\b/i, label: "lottery or prize draw", w: 9 },
         { re: /\bclaim (?:your )?(?:prize|reward|gift)\b/i, label: "claim your prize", w: 8 },
+        { re: /\b(?:you (?:have been|were|are|'ve been)|sie (?:wurden|geh[oö]ren)|vous avez [eé]t[eé]|u bent|voc[eê] foi|ha sido|sei stat[oa])\b[^.]{0,40}\b(?:selected|chosen|picked|ausgew[aä]hlt|auserw[aä]hlten|s[eé]lectionn[eé]e?|geselecteerd|uitgekozen|selecionad[oa]|seleccionad[oa]|selezionat[oa])\b/i, label: "you were chosen", w: 11, needs: /\b(?:free|win|won|prize|gift|reward|claim|product|gratis|kostenlos|gewinn\w*|produkt|cadeau|gr[aá]tis|premio|pr[eê]mio|regalo|\u20ac|\$|\u00a3)/i },
+        { re: /\b(?:(?:sie|du) ha(?:ben|st)[^.]{0,30}gewonnen|gewinnspiel|gefeliciteerd|gewonnen|maak kans op|hai vinto|has ganado|ha ganado|voc[eê] ganhou|f[eé]licitations|vous avez gagn[eé])\b/i, label: "you have won", w: 12 },
+        { re: /\b(?:win|free|claim|gratis|get)\b[^.]{0,40}(?:[$\u20ac\u00a3]\s?\d{2,}|\d{2,}\s?[$\u20ac\u00a3])[^.]{0,25}\b(?:gift ?card|voucher|gutschein|kit|cadeaubon|bundle)\b/i, label: "gift card for free", w: 12 },
+        { re: /\b(?:mystery box|giveaway|promo code winner|loyalty (?:reward|offer|program reward)|consumer rewards?)\b/i, label: "giveaway", w: 10 },
         { re: /(?:लॉटरी|इनाम|बधाई)[^।]{0,40}(?:जीत|मिल)|\b(?:lottery|inaam|lucky draw)\b[^.]{0,30}\b(?:jeet|jeeta|mila)\w*/i, label: "you have won", w: 12 },
         { re: /\b(?:processing fee|handling charges|customs duty|tax) [^.]{0,40}\b(?:to release|to claim|before delivery)\b/i, label: "fee to release the prize", w: 12 },
         { re: /\b(?:gift (?:card|voucher) worth|iphone|smartphone)\b[^.]{0,40}\b(?:won|winner|selected)\b/i, label: "high-value gift lure", w: 8 }
@@ -1519,6 +1586,10 @@ ${text}`);
         { re: /\b(?:\d+(?:\.\d+)?\s*%\s*(?:daily|per day|weekly|monthly))\b/i, label: "fixed daily/weekly return", w: 11 },
         { re: /\b(?:crypto|bitcoin|usdt|ethereum|binance|wallet address|seed phrase)\b/i, label: "crypto transfer", w: 7 },
         { re: /\b(?:trading signals?|telegram (?:group|channel)|premium (?:group|tips)|portfolio manager)\b/i, label: "signals group", w: 7 },
+        { re: /\b(?:verify|validate|secure|synchroni[sz]e|restore|connect|update)\b[^.]{0,20}\b(?:your )?(?:\w+ )?wallet\b|\bwallet\b[^.]{0,40}\b(?:has not (?:yet )?been verified|suspended|verification)\b/i, label: "verify your wallet", w: 13 },
+        { re: /\b(?:private|secret|recovery|seed|12|24)[- ](?:or 24-)?(?:word )?(?:wallet |recovery )?phrase\b/i, label: "asks about the recovery phrase", w: 12 },
+        { re: /\b(?:airdrop|claim (?:your )?(?:tokens?|usdc|usdt|btc|eth|nft)|mint (?:your|now)|token (?:launch|presale))\b/i, label: "token giveaway", w: 11 },
+        { re: /\b(?:you (?:have )?(?:earned|received)|funded with|withdraw(?:al|ing)?|auszahlung|balance|transfer)\b[^.]{0,40}\b\d+(?:[.,]\d+)?\s*(?:btc|bitcoins?|eth|usdt)\b/i, label: "crypto you never owned", w: 13 },
         { re: /\b(?:invest|deposit)\s+(?:₹|rs\.?|inr)?\s*[\d,]{3,}\b[^.]{0,40}\b(?:profit|return)\b/i, label: "deposit-to-profit pitch", w: 9 }
       ]
     },
@@ -1583,7 +1654,18 @@ ${text}`);
         { re: /\b(?:verify|confirm|restore|reactivate)\b[^.]{0,30}\b(?:your )?(?:account|identity|access)\b/i, label: "verify your account", w: 8 },
         { re: /\b(?:within|in)\s*(?:24|48|12)\s*hours\b/i, label: "short deadline", w: 7 },
         { re: /\b(?:final (?:warning|notice)|last (?:warning|chance)|failure to (?:comply|act))\b/i, label: "final warning", w: 9 },
-        { re: /\b(?:unusual (?:activity|sign[- ]?in)|new (?:login|sign[- ]?in) (?:attempt|detected))\b/i, label: "unusual activity", w: 6 }
+        { re: /\b(?:unusual (?:activity|sign[- ]?in)|new (?:login|sign[- ]?in) (?:attempt|detected))\b/i, label: "unusual activity", w: 6 },
+        { re: /\b(?:photos?|files|videos?|cloud|storage|icloud)\b[^.]{0,50}\b(?:will be (?:deleted|removed|lost)|be deleted|locked|is full|almost full)\b/i, label: "your files will be deleted", w: 12 },
+        { re: /\b(?:mail ?box|quota|inbox|e-?mail account)\b[^.]{0,50}\b(?:is full|almost full|reached|exceeded|limit|upgrade|shut ?down|deactivat\w+)\b/i, label: "mailbox is full", w: 12 },
+        { re: /\bpayment (?:was |has been |is |attempt )?(?:declined|failed|failure)\b/i, label: "payment declined", w: 9 },
+        { re: /\b(?:phone number change|change (?:your )?phone number|number change request|update the phone number)\b/i, label: "phone number change", w: 9 },
+        { re: /\b(?:senha|conta|cart[aã]o|cadastro|acesso|cpf)\b[^.]{0,50}\b(?:expir\w+|bloquead[oa]|suspens[oa]|desconect\w+|irregular|pendente|cancelad[oa])\b/i, label: "conta bloqueada (Portuguese)", w: 12 },
+        { re: /\b(?:fatura|d[eé]bito|boleto|pagamento|ped[aá]gio|cobran[cç]a)\b[^.]{0,40}\b(?:em aberto|pendente|vencid[oa]|n[aã]o pag[oa]|atraso)\b/i, label: "fatura em aberto (Portuguese)", w: 12 },
+        { re: /\b(?:seus|saldo|valor|pontos)\b[^.]{0,40}\b(?:pontos|expiram|liberado|bloqueado|resgat\w+|dispon[ií]vel)\b/i, label: "pontos expiram (Portuguese)", w: 12 },
+        { re: /\b(?:cuenta|contrase[nñ]a|tarjeta|paquete|env[ií]o)\b[^.]{0,50}\b(?:bloquead[oa]|suspendid[oa]|caducad[oa]|pendiente|retenid[oa]|verificar)\b/i, label: "cuenta bloqueada (Spanish)", w: 12 },
+        { re: /\b(?:konto|passwort|zahlung|paket|sendung|karte)\b[^.]{0,50}\b(?:gesperrt|eingeschr[aä]nkt|abgelaufen|best[aä]tigen|fehlgeschlagen|zur[uü]ckgehalten)\b/i, label: "Konto gesperrt (German)", w: 12 },
+        { re: /\b(?:compte|mot de passe|colis|carte|paiement)\b[^.]{0,50}\b(?:bloqu[eé]e?|suspendue?|expir[eé]e?|en attente|v[eé]rifier|refus[eé]e?)\b/i, label: "compte bloque (French)", w: 12 },
+        { re: /\b(?:rekening|wachtwoord|pakket|betaling|bankpas)\b[^.]{0,50}\b(?:geblokkeerd|verlopen|opgeschort|bevestig\w*|mislukt|vervalt)\b/i, label: "rekening geblokkeerd (Dutch)", w: 12 }
       ]
     },
     {
@@ -1612,6 +1694,43 @@ ${text}`);
         { re: /\b(?:court (?:notice|summons)|legal action|fir|non-bailable|arrest warrant)\b/i, label: "legal threat", w: 11 },
         { re: /\b(?:gst|gstin|epfo|esic)\b[^.]{0,40}\b(?:notice|due|penalty)\b/i, label: "statutory notice", w: 8 },
         { re: /\b(?:pay|settle)\b[^.]{0,30}\b(?:penalty|fine|challan|due)\b[^.]{0,40}\b(?:link|here|online)\b/i, label: "pay the fine by link", w: 12 }
+      ]
+    },
+    {
+      key: "gambling",
+      name: "Casino or betting lure",
+      weight: 1.1,
+      nextStep: "Do not sign up or deposit. Sites advertised this way take deposits and refuse withdrawals, and most are illegal in India.",
+      patterns: [
+        { re: /\b(?:casinos?|betting|satta|matka|slots?|roulette|spins?)\b[^.]{0,60}\b(?:bonus|free|gratis|deposit|win|jackpot|bonos?|code)\b|\b(?:bonus|free|gratis|deposit|\d+)\b[^.]{0,40}\b(?:casino|spins|slots|giros|freispiele)\b/i, label: "casino bonus", w: 13 },
+        { re: /\b(?:no deposit|zonder storting|ohne einzahlung|keine einzahlung|sem dep[oó]sito|sin dep[oó]sito|sans d[eé]p[oô]t)\b/i, label: "no deposit needed", w: 9 },
+        { re: /\b(?:welcome|sign[- ]?up|welkomst|willkommens?)\s?bonus\b/i, label: "welcome bonus", w: 8 },
+        { re: /\b(?:online )?casino\b/i, label: "casino", w: 7 }
+      ]
+    },
+    {
+      key: "dating",
+      name: "Dating or romance lure",
+      weight: 1.1,
+      nextStep: "Do not reply or pay to read messages. Profiles sent this way are written by the site or by someone who will later ask for money or pictures.",
+      patterns: [
+        { re: /\b(?:lonely|single|ukrainian|russian|hot|sexy|mature)\s+(?:wom[ae]n|girls?|ladies|singles|moms?)\b/i, label: "women waiting to meet you", w: 11 },
+        { re: /\b(?:looking for|seeking|want|find)\s+(?:a |an |some )?(?:lover|hookup|casual (?:sex|dating)|affair|fling)\b|\bsex dating\b/i, label: "looking for a lover", w: 13 },
+        { re: /\b(?:zoek(?:t|en)?|op zoek naar)\b[^.]{0,40}\b(?:contact|man|vrouw|date|relatie|minnaar)\b|\b(?:daten|date prikken|afspreken|durf jij)\b/i, label: "looking for contact", w: 12 },
+        { re: /\b(?:suche|sucht)\b[^.]{0,30}\b(?:mann|frau|kontakt|beziehung|aff[aä]re)\b/i, label: "looking for contact", w: 12 },
+        { re: /\b(?:private message|priv[eé]bericht|private nachricht)\b[^.]{0,40}\b(?:from|van|von)\b/i, label: "private message waiting", w: 7 }
+      ]
+    },
+    {
+      key: "loan",
+      name: "Fake loan offer",
+      weight: 1.1,
+      nextStep: "Do not pay a fee or share documents. Check the lender on RBI's list, and never install a loan app from a link: fake ones copy your contacts and photos to threaten you.",
+      patterns: [
+        { re: /\b(?:loans?|credit (?:card|limit)|empr[eé]stimo|pr[eé]stamo|kredit)\b[^.]{0,50}\b(?:approved|pre-?approved|instant(?:ly)?|waiting|guaranteed|without (?:documents|cibil)|aprovado|hoje|aprobado|sofort)\b/i, label: "loan already approved", w: 12 },
+        { re: /\b(?:pre-?approved|instant|get (?:a|your)|apply for)\b[^.]{0,30}\b(?:loan|\$?[\d,]+ credit limit)\b/i, label: "instant loan", w: 10 },
+        { re: /\bloans?\b[^.]{0,20}(?:@|at)\s*\d+(?:\.\d+)?\s*%/i, label: "loan at a low rate", w: 12 },
+        { re: /\b(?:no (?:credit check|cibil)|bad credit|low cibil)\b/i, label: "no credit check", w: 9 }
       ]
     },
     {
@@ -2438,7 +2557,7 @@ ${String(bodyText || "")}`;
     const bad = [];
     for (const w of words) {
       const hasLatin = /[a-zA-Z]/.test(w);
-      const hasCyrGreek = /[\u0370-\u03ff\u0400-\u04ff]/.test(w);
+      const hasCyrGreek = /[\u0370-\u058f]/.test(w);
       if (hasLatin && hasCyrGreek) bad.push(w);
     }
     if (!bad.length) return null;
@@ -2577,7 +2696,7 @@ ${bodyText || ""}`;
       facts.hasQr = true;
     }
     for (const h of detectEncodingAnomalies(parsed, bodyText, html)) hits.push(h);
-    const mixed = detectMixedScript(bodyText, subject);
+    const mixed = detectMixedScript(ctx.originalText ?? bodyText, subject);
     if (mixed) hits.push(mixed);
     const greeting = detectGenericGreeting(bodyText);
     if (greeting) hits.push(greeting);
@@ -3027,7 +3146,7 @@ this message: ${senderKey(obs.fromAddress)}`
     freshDomain30: 14,
     freshDomain90: 7,
     brandSubdomain: 28,
-    sharedHostLink: 12,
+    sharedHostLink: 6,
     sharedHostLure: 24,
     formPageLink: 4,
     formPageLure: 26,
@@ -3045,6 +3164,8 @@ this message: ${senderKey(obs.fromAddress)}`
     doubleExtensionAttachment: 32,
     macroAttachment: 16,
     rtlAttachment: 20,
+    pageAttachment: 20,
+    profileAttachment: 28,
     typeMismatchAttachment: 12,
     // content
     pressurePerHit: 5,
@@ -3053,6 +3174,10 @@ this message: ${senderKey(obs.fromAddress)}`
     credentialRequestHigh: 28,
     credentialRequestWithLink: 12,
     becRequest: 22,
+    splitWordsHeader: 26,
+    splitWordsBody: 16,
+    randomFiller: 10,
+    senderNoDomain: 10,
     brandClaim: 16,
     obfuscatedBody: 9,
     hiddenText: 3,
@@ -3099,6 +3224,8 @@ this message: ${senderKey(obs.fromAddress)}`
     knownBadPath: 12,
     // the whole Received chain together can never add more than this
     transportCap: 10,
+    // a message needs one finding of at least this weight to be called suspicious
+    solidSign: 10,
     // sender history held on this device
     firstContact: 2,
     senderDomainChanged: 12,
@@ -3156,7 +3283,9 @@ this message: ${senderKey(obs.fromAddress)}`
     const findings = [];
     const redirects = enrich.redirects || {};
     const rdap = enrich.rdap || {};
-    const bodyText = htmlToText(p.body.slice(0, 4e5)).slice(0, 6e4);
+    const shownText = htmlToText(p.body.slice(0, 4e5)).slice(0, 6e4);
+    const originalText = strip(shownText);
+    const bodyText = fold(originalText);
     const askText = withoutAdvice(bodyText);
     const haystack = (p.subject + "\n" + bodyText).toLowerCase();
     const fromDomain = p.from?.domain || "";
@@ -3305,7 +3434,7 @@ this message: ${senderKey(obs.fromAddress)}`
     let displaySpoof = false;
     let freeMailClaim = false;
     if (p.from?.display) {
-      const disp = p.from.display;
+      const disp = fold(p.from.display);
       const dispLower = disp.toLowerCase();
       const invoked = brandsInText(disp).filter(
         (b) => !(fromDomain && isBrandDomain(fromDomain, b))
@@ -3326,7 +3455,7 @@ this message: ${senderKey(obs.fromAddress)}`
           displaySpoof = true;
         }
       }
-      const dispAddr = dispLower.match(/[^\s]+@[^\s]+/);
+      const dispAddr = dispLower.match(/[^\s@]+@[^\s@]+\.[a-z]{2,}/);
       if (dispAddr && p.from.address && !dispAddr[0].includes(fromDomain)) {
         findings.push(mkFinding({
           id: "id-displayname-fakeaddr",
@@ -3354,6 +3483,16 @@ this message: ${senderKey(obs.fromAddress)}`
         }));
         freeMailClaim = true;
       }
+    }
+    if (p.from?.address && !p.from.address.startsWith("(") && fromDomain && !fromDomain.includes(".") && p.received.length) {
+      findings.push(mkFinding({
+        id: "id-sender-no-domain",
+        category: "identity",
+        title: `Sender address is not a real one: ${p.from.address}`,
+        detail: `"${fromDomain}" is not an internet domain, so nobody can write back to this address. Working mail systems do not send like that.`,
+        weight: WEIGHTS.senderNoDomain,
+        evidence: headerEvidence2(p.from.header, fromDomain)
+      }));
     }
     const senderReg = fromDomain ? registrableDomain(fromDomain) : "";
     const senderRdap = senderReg ? rdap[senderReg] || rdap[fromDomain] : null;
@@ -3497,7 +3636,11 @@ renders as  ${l.homoglyph.shown}` }
           category: "links",
           title: `Brand used as a subdomain of someone else's domain: ${l.host}`,
           detail: `The host reads as ${bs.name} but the registrable domain is ${bs.registrable}, which belongs to whoever registered it \u2014 not to ${bs.name} (${bs.domain}). Everything to the left of a domain is free text: "${bs.brand}." in front of a domain is decoration, and the domain is where the click lands.`,
-          weight: WEIGHTS.brandSubdomain,
+          // "paypal.com.verify.example" spells out the real address to be mistaken
+          // for it. A bare word in front, like a news site's "apple." section, is
+          // common and counts fully only next to account talk.
+          weight: BRANDS.some((b) => b.domains.some((d) => `.${l.host}`.includes(`.${d}.`) || l.host.includes(`-${d}.`))) || ACCOUNT_TALK.test(`${p.subject}
+${bodyText.slice(0, 1500)}`) || noEnvelope ? WEIGHTS.brandSubdomain : 8,
           evidence: { kind: "url", ref: l.url, text: `${l.host}
 registrable domain: ${bs.registrable}`, note: `${bs.name} owns ${bs.domain}` }
         }));
@@ -3538,7 +3681,9 @@ registrable domain: ${bs.registrable}`, note: `${bs.name} owns ${bs.domain}` }
           category: "links",
           title: `Link text hides its real destination`,
           detail: `The link is displayed as "${l.text}" (host ${l.mismatch.shownHost}) but actually points to ${l.mismatch.realHost}. The visible text and the href disagree.`,
-          weight: WEIGHTS.textDestMismatch,
+          // Newsletters print one address and link through a click counter, so a
+          // mismatch is only strong when the printed address is a known brand's.
+          weight: brandForHost(l.mismatch.shownHost) || isBankIn(l.mismatch.shownHost) ? WEIGHTS.textDestMismatch : 6,
           evidence: { kind: "url", ref: l.url, text: `shown: ${l.mismatch.shownHost}
 real:  ${l.mismatch.realHost}` }
         }));
@@ -3551,7 +3696,7 @@ real:  ${l.mismatch.realHost}` }
           detail: `The words on the link say ${l.anchorBrand.brands.join(" / ")}; the link itself goes to ${l.anchorBrand.realHost}. Anchor text is what a reader trusts and the href is what runs, and this link makes them disagree.`,
           // A news link that mentions a brand is ordinary. It matters when the
           // message is also talking about the reader's account.
-          weight: !mailingList && ACCOUNT_TALK.test(`${p.subject}
+          weight: !mailingList && links.length <= 12 && ACCOUNT_TALK.test(`${p.subject}
 ${bodyText.slice(0, 2e3)}`) ? WEIGHTS.anchorBrandMismatch : 4,
           evidence: { kind: "url", ref: l.url, text: `shown: ${l.text.slice(0, 90)}
 real:  ${l.anchorBrand.realHost}` }
@@ -3650,12 +3795,12 @@ ${l.url}`);
     }
     let brandClaim = null;
     if (!displaySpoof && !senderImpersonates && !mailingList && (fromDomain || links.length)) {
-      const opening = `${p.subject}
+      const opening = `${fold(p.subject)}
 ${bodyText.slice(0, 500)}`;
       const named = brandsInText(opening).filter((b) => !AMBIGUOUS_BRANDS.has(b.brand));
       const wears = (host, b) => String(host).split(/[.-]/).includes(b.brand);
       const owned = named.some((b) => [fromDomain, ...links.map((l) => l.host)].some((h) => h && (isBrandDomain(h, b) || wears(h, b))));
-      if (named.length && !owned && links.length && ACCOUNT_TALK.test(opening)) {
+      if (named.length && !owned && links.length && links.length <= 15 && ACCOUNT_TALK.test(opening)) {
         brandClaim = named[0];
         findings.push(mkFinding({
           id: "id-brand-claim",
@@ -3686,6 +3831,17 @@ ${bodyText.slice(0, 500)}`;
           title: `Executable attachment: ${a.name}`,
           detail: `"${a.name}" is a directly executable file type (.${a.ext}). Legitimate business email rarely attaches executables.`,
           weight: WEIGHTS.executableAttachment,
+          evidence: { kind: "attachment", ref: a.name, line: a.line, text: a.rawLine }
+        }));
+      }
+      if (a.flags.includes("web-page") || a.flags.includes("device-profile")) {
+        const profile = a.flags.includes("device-profile");
+        findings.push(mkFinding({
+          id: `att-${profile ? "profile" : "page"}-${a.name}`,
+          category: "attachments",
+          title: profile ? `Attachment changes iPhone settings: ${a.name}` : `Web page sent as an attachment: ${a.name}`,
+          detail: profile ? "A .mobileconfig file installs settings that can redirect your traffic or mail. Only an employer's IT team has a reason to send one, and they say so first." : "Opening it shows a page from your own device, where link checks and the browser's warnings do not apply. Fake login pages are often sent this way.",
+          weight: profile ? WEIGHTS.profileAttachment : WEIGHTS.pageAttachment,
           evidence: { kind: "attachment", ref: a.name, line: a.line, text: a.rawLine }
         }));
       }
@@ -3751,7 +3907,7 @@ ${bodyText.slice(0, 500)}`;
         category: "content",
         title: `Message asks the reader to supply a secret (${term.toLowerCase()})`,
         detail: `The message asks the reader to enter or confirm "${term.toLowerCase()}"${withLink ? " through a link in the message" : ""}. No legitimate service asks for ${highSensitivity ? "a card number, one-time code or account credential" : "a password or one-time code"} by email; this is the payload of most credential phishing.`,
-        weight: (highSensitivity ? WEIGHTS.credentialRequestHigh : WEIGHTS.credentialRequest) + (withLink ? WEIGHTS.credentialRequestWithLink : 0),
+        weight: (highSensitivity ? WEIGHTS.credentialRequestHigh : WEIGHTS.credentialRequest) + (withLink ? WEIGHTS.credentialRequestWithLink : 0) - (mailingList ? 20 : 0),
         evidence: { kind: "text", ref: "body", text: (askText.match(new RegExp(`[^.]{0,80}${SECRET2}[^.]{0,40}`, "i")) || [])[0] || term }
       }));
     }
@@ -3762,8 +3918,31 @@ ${bodyText.slice(0, 500)}`;
         category: "content",
         title: `Business email compromise pattern (${becHits.join(", ")})`,
         detail: `The message asks for money or payment details moved by conversation (${becHits.join(", ")}). ${replyDomain && registrableDomain(replyDomain) !== registrableDomain(fromDomain) ? "Replies are routed to a different domain, which is how the fraudster keeps the thread." : "This is the shape of invoice and CEO fraud, not of a normal transaction."}`,
-        weight: WEIGHTS.becRequest,
+        weight: mailingList || bulk && allPass ? 6 : WEIGHTS.becRequest,
         evidence: { kind: "text", ref: "body", text: becHits.join(", ") }
+      }));
+    }
+    const hiddenHere = p.disguised ? p.disguised.name + p.disguised.subject : 0;
+    const hiddenInBody = hiddenInWords(shownText);
+    if (hiddenHere || hiddenInBody >= 4) {
+      findings.push(mkFinding({
+        id: "content-split-words",
+        category: "content",
+        title: hiddenHere ? "Invisible characters inside the sender name or subject" : `Invisible characters inside ${hiddenInBody} words`,
+        detail: "Characters that draw nothing were placed in the middle of words. You read a normal name; a filter sees broken pieces. The only use for that is to avoid being recognised.",
+        weight: hiddenHere ? WEIGHTS.splitWordsHeader : WEIGHTS.splitWordsBody,
+        evidence: { kind: "text", ref: hiddenHere ? "From and Subject" : "body", text: hiddenHere ? `reads as: ${p.from?.display || ""} | ${p.subject}` : bodyText.slice(0, 160) }
+      }));
+    }
+    const noise = bodyText.match(/(?:^|\s)(?=\S*\d)(?=\S*[a-z])(?=\S*[A-Z])[A-Za-z0-9]{100,}(?=\s|$)/);
+    if (noise) {
+      findings.push(mkFinding({
+        id: "content-random-filler",
+        category: "content",
+        title: "Long random filler in the text",
+        detail: "The message carries a long run of random letters and digits that means nothing to a reader. Bulk senders add it so that no two copies look the same to a spam filter.",
+        weight: WEIGHTS.randomFiller,
+        evidence: { kind: "text", ref: "body", text: noise[0].trim().slice(0, 80) + "\u2026" }
       }));
     }
     const hiddenText = /font-size\s*:\s*0(?:px)?\s*[;"']|display\s*:\s*none/i.test(p.body) && bodyText.length > 40;
@@ -3803,6 +3982,7 @@ ${bodyText.slice(0, 500)}`;
     const bodyFacts = analyzeContent({
       parsed: p,
       bodyText,
+      originalText,
       askText,
       html: p.body,
       subject: p.subject,
@@ -3956,12 +4136,14 @@ ${askText}`);
         evidence: headerEvidence2(p.replyTo.header, `Reply-To ${replyDomain}`)
       }));
     }
-    const scam = detectScams({ subject: p.subject, bodyText: askText });
+    const scam = detectScams({ subject: fold(p.subject), bodyText: askText });
     if (scam.primary) {
       const p0 = scam.primary;
       const decisive = p0.hits.some((h) => h.weight >= 12);
       const lone = p0.hits.length === 1 && p0.hits[0].weight < 13;
-      const weight = lone ? 20 : decisive ? Math.max(34, Math.min(40, Math.round(p0.score * 0.7))) : Math.max(22, Math.min(34, Math.round(p0.score * 0.7)));
+      const full = lone ? 20 : decisive ? Math.max(34, Math.min(40, Math.round(p0.score * 0.7))) : Math.max(22, Math.min(34, Math.round(p0.score * 0.7)));
+      const diluted = mailingList || bulk && bodyText.length > 3e3 || bodyText.length > 8e3 || links.length > 25;
+      const weight = diluted ? Math.round(full * 0.35) : full;
       findings.push(mkFinding({
         id: `scam-${p0.key}`,
         category: "scam",
@@ -4000,7 +4182,7 @@ ${askText}`);
       }
     }
     const chain = findings.filter((f) => f.category === "transport" && f.weight > 0);
-    const chainTotal = chain.reduce((sum, f) => sum + f.weight, 0);
+    const chainTotal = chain.reduce((sum2, f) => sum2 + f.weight, 0);
     const chainCap = allPass || mailingList ? WEIGHTS.transportCap / 2 : WEIGHTS.transportCap;
     if (chainTotal > chainCap) {
       for (const f of chain) f.weight = Math.round(f.weight * chainCap * 10 / chainTotal) / 10;
@@ -4010,11 +4192,13 @@ ${askText}`);
       if (f.category !== "links" || f.weight <= 0) continue;
       const kind = f.id.split("-")[1];
       seenKinds[kind] = (seenKinds[kind] || 0) + 1;
-      if (seenKinds[kind] > 2) f.weight = 0;
+      if (seenKinds[kind] > (kind === "tld" ? 1 : 2)) f.weight = 0;
     }
     const positive = findings.filter((f) => f.weight > 0).reduce((s, f) => s + f.weight, 0);
     const negative = findings.filter((f) => f.weight < 0).reduce((s, f) => s + f.weight, 0);
-    const net = Math.round(positive + negative);
+    const solid = findings.some((f) => f.weight >= WEIGHTS.solidSign);
+    const sum = Math.round(positive + negative);
+    const net = solid ? sum : Math.min(sum, 17);
     let verdict, confidence;
     if (net >= 40) {
       verdict = "phishing";

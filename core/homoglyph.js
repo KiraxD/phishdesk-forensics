@@ -104,7 +104,10 @@ export function hasNonAscii(host) {
 // Characters that render close enough to a Latin letter to fool a glance.
 // Cyrillic and Greek are the common sources; a few Latin lookalikes are added
 // because they survive normalisation differently.
-const HOMOGLYPHS = {
+export const HOMOGLYPHS = {
+  // Armenian, and the rarer Cyrillic letters
+  "\u0578": "n", "\u057d": "u", "\u0585": "o", "\u0570": "h", "\u0581": "g", "\u0566": "q",
+  "\u04cf": "l", "\u051b": "q", "\u051d": "w", "\u0461": "w", "\u04af": "y", "\u0442": "t",
   // Cyrillic
   "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c",
   "\u0443": "y", "\u0445": "x", "\u0455": "s", "\u0456": "i", "\u0458": "j",

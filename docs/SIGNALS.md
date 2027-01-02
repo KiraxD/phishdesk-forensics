@@ -41,6 +41,7 @@ false display name, a bad link, a password form, a listed indicator) — see
 | `messageIdDomainMismatch` | +1 | `id-messageid-domain` |
 | `freeMailBrandClaim` | +14 | `id-freemail-claim` |
 | `senderDomainFresh` | +22 | `id-sender-domain-fresh` |
+| `senderNoDomain` | +10 | `id-sender-no-domain` |
 | `brandClaim` | +16 | `id-brand-claim` |
 | `senderDomainShape` | +6 | `id-sender-domain-shape` |
 | `senderRiskyTld` | +8 | `id-sender-domain-tld` |
@@ -53,7 +54,7 @@ false display name, a bad link, a password form, a listed indicator) — see
 | `lookalikeLink` | +26 | `link-lookalike-${l.host}` |
 | `brandDomainLink` | +22 | `link-branddomain-${l.host}` |
 | `brandSubdomain` | +28 | `link-brandsub-<host>` |
-| `sharedHostLink` | +12 | `link-sharedhost-<host>` |
+| `sharedHostLink` | +6 | `link-sharedhost-<host>` |
 | `sharedHostLure` | +24 | `link-sharedhost-<host>` (account, file or payment wording) |
 | `formPageLink` | +4 | `link-form-<host>` |
 | `formPageLure` | +26 | `link-form-<host>` (asks for account or payment details) |
@@ -78,6 +79,8 @@ false display name, a bad link, a password form, a listed indicator) — see
 | --- | --- | --- |
 | `executableAttachment` | +28 | `att-exe-<name>` |
 | `doubleExtensionAttachment` | +32 | `att-double-${a.name}` |
+| `pageAttachment` | +20 | `att-page-<name>` (.html, .svg) |
+| `profileAttachment` | +28 | `att-profile-<name>` (.mobileconfig) |
 | `macroAttachment` | +16 | `att-macro-<name>` |
 | `rtlAttachment` | +20 | `att-rtl-${a.name}` |
 | `typeMismatchAttachment` | +12 | `att-typemismatch-<name>` |
@@ -96,6 +99,9 @@ false display name, a bad link, a password form, a listed indicator) — see
 | `paymentAccountRequest` | +14 | `content-paymentAccountRequest` |
 | `upiVpa` | +12 | `content-upiVpa` |
 | `upiCollect` | +16 | `content-upiCollect` |
+| `splitWordsHeader` | +26 | `content-split-words` (sender name or subject) |
+| `splitWordsBody` | +16 | `content-split-words` (four or more words in the body) |
+| `randomFiller` | +10 | `content-random-filler` |
 | `becRequest` | +22 | `content-bec` |
 | `macroPrompt` | +10 | `content-macroPrompt` |
 | `qrInBody` | +7 | `content-qrInBody` |
@@ -134,6 +140,7 @@ false display name, a bad link, a password form, a listed indicator) — see
 | --- | --- | --- |
 | `privateHop` | +2 | `transport-private-hop` |
 | `receivedFromMismatch` | +2 | `transport-from-mismatch` |
+| `solidSign` | +10 | not a finding: the smallest weight that can make a message suspicious by itself |
 | `transportCap` | +10 | the most the whole Received chain can add (half for lists and authenticated mail) |
 | `receivedSingleHop` | +2 | `transport-receivedSingleHop` |
 | `receivedTimeGap` | +3 | `transport-receivedTimeGap` |
@@ -181,6 +188,10 @@ all. Each exists because a real legitimate message would otherwise trip it.
 - **Passing authentication earns full credit only for a known organisation.** Anyone
   can set up SPF, DKIM and DMARC for a domain bought this morning, so an unknown
   domain gets 40% of the credit.
+- **Small signs never add up to "suspicious" on their own.** At least one finding of 10
+  or more has to be there.
+- **Disguised text is read as it looks.** Invisible characters inside words are removed
+  and lookalike letters are mapped to Latin before the rules run.
 - **The route is context, not proof.** Company relays, forwarding and slow queues
   look odd and are normal, so the Received chain is capped as a group.
 - **Safety advice is not an ask.** "Never share your OTP" is removed before the

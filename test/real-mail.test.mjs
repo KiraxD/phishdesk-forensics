@@ -165,3 +165,32 @@ test("server: strangers cannot store, list, read or delete reports", async () =>
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("disguised brand names are read the way they look", () => {
+  const vs = "\u{e0119}";
+  const split = `Received: from a.example\n by b.example; Sat, 2 Jan 2027 02:00:00 -0800\nFrom: Mi${vs}cro${vs}soft <x@cafe-site.example>\nSubject: Your account\n\nUpdate your account https://cafe-site.example/a`;
+  const r = analyze(split, {});
+  assert.equal(r.verdict, "phishing");
+  assert.ok(r.findings.some((f) => f.id === "content-split-words"));
+  assert.ok(r.findings.some((f) => f.id === "id-displayname-spoof"));
+  // Cyrillic letters inside English words
+  assert.notEqual(analyze("Ve\u0433i\u0443 your Led\u0261er: v\u0435rify y\u043eur w\u0430ll\u0435t now https://x.example/a", {}).verdict, "clean");
+});
+
+test("hindi joiners and real russian are not a disguise", () => {
+  const ids = (raw) => analyze(raw, {}).findings.map((f) => f.id);
+  assert.ok(!ids("क्\u200dया आप कल आएंगे? मैं स्टेशन पर मिलूँगा।").includes("content-split-words"));
+  assert.ok(!ids("Привет! Завтра встречаемся в семь у метро.").includes("content-mixedScriptBody"));
+});
+
+test("web pages and phone profiles as attachments are flagged", () => {
+  const att = (name) => analyze(`From: a@b.example\nSubject: invoice\nContent-Type: multipart/mixed; boundary="B"\n\n--B\nContent-Type: text/plain\n\nSee attached.\n--B\nContent-Type: application/octet-stream; name="${name}"\nContent-Disposition: attachment; filename="${name}"\n\nx\n--B--`, {}).verdict;
+  assert.notEqual(att("invoice.html"), "clean");
+  assert.notEqual(att("card.mobileconfig"), "clean");
+  assert.equal(att("invoice.pdf"), "clean");
+});
+
+test("small oddities alone never make a message suspicious", () => {
+  const r = analyze("From: News <news@paper.example>\nSubject: Weekly round-up!!\nReturn-Path: <b@mailer.example>\nMessage-ID: <1@other.example>\n\nDear customer, the new issue is out. Click here: https://paper.example/a", {});
+  assert.equal(r.verdict, "clean");
+});

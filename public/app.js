@@ -498,8 +498,8 @@ function linkItemHtml(l) {
 }
 
 function attachmentItemHtml(a) {
-  const risky = a.flags.some((f) => ["executable", "double-extension", "rtl-override", "macro-enabled"].includes(f));
-  const nice = { "executable": "Executable", "double-extension": "Double extension", "macro-enabled": "Macro-enabled", "rtl-override": "Right-to-left override" };
+  const risky = a.flags.some((f) => ["executable", "double-extension", "rtl-override", "macro-enabled", "web-page", "device-profile"].includes(f));
+  const nice = { "executable": "Executable", "double-extension": "Double extension", "macro-enabled": "Macro-enabled", "rtl-override": "Right-to-left override", "web-page": "Web page", "device-profile": "Changes device settings" };
   const tags = a.flags.length
     ? a.flags.map((f) => `<span class="tag ${risky ? "risk" : "warn"}">${esc(nice[f] || f)}</span>`).join("")
     : `<span class="tag ok">No risky traits</span>`;

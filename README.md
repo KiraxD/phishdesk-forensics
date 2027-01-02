@@ -45,7 +45,7 @@ $ curl -s https://<your-deployment>/api/health
 | **Formatting tells** | Generic greetings, all-caps subjects and bodies, exclamation runs. |
 | **Reputation** | A bundled indicator list (domains, IPs, wallets, UPI IDs, senders, subject lines, URL path fragments) with a documented format you can extend with your own feed. |
 | **Sender history** | Held on the device, never uploaded: first contact, a known sender's name on a new address, a sudden change of tone, a first money request, a link to a domain that sender has never used. |
-| **Scam patterns** | Thirteen categories: fake job/internship, lottery/prize, investment and crypto, courier/delivery, bank-KYC-UPI refund, tech support, account suspension, extortion/sextortion, fake government or tax notice, digital arrest, electricity disconnection, fake app (APK), fake family emergency. The India-relevant ones (UPI/KYC, fake internships, courier/OTP) carry more weight. Each hit quotes the line that matched. |
+| **Scam patterns** | Sixteen categories: fake job/internship, lottery/prize, investment and crypto, courier/delivery, bank-KYC-UPI refund, tech support, account suspension, extortion/sextortion, fake government or tax notice, digital arrest, electricity disconnection, fake app (APK), fake family emergency, casino, dating, fake loan. The India-relevant ones (UPI/KYC, fake internships, courier/OTP) carry more weight. Each hit quotes the line that matched. |
 | **Screenshots and QR codes** | Pick, paste or share a picture. The text (English and Hindi) and any QR code are read on the device. A UPI code is spelled out: who is paid, how much, and that scanning sends money. The first use downloads a reader of about 9 MB, which then works offline. |
 | **I already paid** | Ordered emergency steps for India (1930, the bank, cybercrime.gov.in) and a complaint draft filled in from the report. Nothing typed there is saved. |
 | **Family share card** | A picture with the verdict and what to do, in English or Hindi, with nothing from the message in it. |
@@ -126,7 +126,7 @@ who wants to run their own instance, but the app no longer calls it.
 
 ```
 $ npm run check
-# tests 70   # pass 70   # fail 0
+# tests 74   # pass 74   # fail 0
 exact verdict     62/62  100.0%   (our own samples)
 ```
 
@@ -137,9 +137,10 @@ carries account details, internal mail relayed through a datacenter, a real
 DocuSign share, and marketing that shouts in capitals. Each one is a rule that
 would be easy to get wrong, and each is pinned by a test.
 
-**Read that number honestly.** On real mail it does not reach 100%: on a held-out set,
-v1.3.0 flags 75.0% of phishing and scam mail and wrongly flags 5.5% of genuine mail. The
-method, its limits and the misses are in [`docs/ACCURACY.md`](docs/ACCURACY.md). The corpus in `corpus/` was written by the same
+**Read that number honestly.** On real mail it does not reach
+100%: on messages kept aside for measuring, v1.3.0 flags 77.4% of phishing and scam mail,
+0.6% of ordinary genuine mail and 16.3% of old newsletters. The method, its limits and the
+misses are in [`docs/ACCURACY.md`](docs/ACCURACY.md). The corpus in `corpus/` was written by the same
 person who wrote the rules, so 100% is a *regression baseline*, not an estimate
 of real-world accuracy. It proves the rules do what they claim on realistic
 messages and that a change which breaks a case will fail CI. It does not prove
@@ -333,6 +334,7 @@ lib/config.js             environment parsing and validation (the only process.e
 lib/http.js               request ids, JSON logging, security headers, rate limit, error handler
 lib/validate.js           input validators used by every endpoint
 core/mime.js              MIME parts, base64 and quoted-printable, HTML to words
+core/disguise.js          invisible characters, lookalike and styled letters
 core/advice.js            drops "never share your OTP" sentences before looking for asks
 core/qr.js                says what a QR code would do
 core/complaint.js         the complaint draft

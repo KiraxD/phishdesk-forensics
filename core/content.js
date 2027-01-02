@@ -390,7 +390,7 @@ export function detectMixedScript(bodyText, subject = "") {
   const bad = [];
   for (const w of words) {
     const hasLatin = /[a-zA-Z]/.test(w);
-    const hasCyrGreek = /[\u0370-\u03ff\u0400-\u04ff]/.test(w);
+    const hasCyrGreek = /[\u0370-\u058f]/.test(w);
     if (hasLatin && hasCyrGreek) bad.push(w);
   }
   if (!bad.length) return null;
@@ -574,7 +574,7 @@ export function analyzeContent(ctx) {
 
   for (const h of detectEncodingAnomalies(parsed, bodyText, html)) hits.push(h);
 
-  const mixed = detectMixedScript(bodyText, subject);
+  const mixed = detectMixedScript(ctx.originalText ?? bodyText, subject);
   if (mixed) hits.push(mixed);
 
   const greeting = detectGenericGreeting(bodyText);

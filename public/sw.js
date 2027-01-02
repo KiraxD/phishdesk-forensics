@@ -32,6 +32,7 @@ const SHELL = [
   "/core/history.js",
   "/core/mime.js",
   "/core/advice.js",
+  "/core/disguise.js",
   "/core/qr.js",
   "/core/complaint.js",
   "/features.js",
