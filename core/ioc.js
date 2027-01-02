@@ -112,7 +112,7 @@ export function buildIOCs(report) {
   const counts = iocs.reduce((acc, i) => ((acc[i.type] = (acc[i.type] || 0) + 1), acc), {});
 
   return {
-    tool: "Phishing Forensics Desk",
+    tool: "PhishDesk",
     reportId: report.id || "",
     createdAt: report.createdAt || new Date().toISOString(),
     exportedAt: new Date().toISOString(),

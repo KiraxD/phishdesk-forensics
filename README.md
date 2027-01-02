@@ -1,6 +1,6 @@
-# PhishDesk
+<img src="brand/logo.png" alt="PhishDesk" width="245">
 
-**Explainable scam and phishing forensics, running on your own device.**
+**Is this message a scam? Find out without sending it to anyone.**
 
 Paste a suspect message and PhishDesk tells you what kind of attack it is — fake
 internship, UPI/KYC refund scam, courier fee, sextortion, phishing for

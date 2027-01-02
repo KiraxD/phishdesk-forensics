@@ -2,6 +2,7 @@
 // share card. Everything here runs in this page; no picture or text is uploaded.
 
 import { readQr } from "/core/qr.js";
+import { VIOLET, LINE, BARB } from "/brand.js";
 import { buildComplaint, checkUtr, factsFromReport } from "/core/complaint.js";
 
 /* ---------- pictures ---------- */
@@ -176,7 +177,6 @@ export function paidHtml(esc, which, report) {
   const c = CASES[which] || CASES.paid;
   const f = factsFromReport(report?.result);
   return `
-    <p class="eyebrow">Emergency steps · India</p>
     <h1 class="title">Act now, in this order.</h1>
     <div class="seg" role="group" aria-label="What happened">${Object.entries(CASES).map(([k, v]) =>
       `<button type="button" class="seg-btn" data-case="${k}" aria-pressed="${v === c}">${v.label}</button>`).join("")}</div>
@@ -294,7 +294,7 @@ export function cardText(result, lang) {
     title: pay ? "This QR takes money, it does not give it" : scam && v === "suspicious" ? "This may be a scam" : EN_TITLE[v],
     kind: scam ? scam.name : "",
     step: pay ? "Scanning it and entering your PIN sends money out. You never need a PIN to receive money." : scam ? scam.nextStep : EN_STEP[v],
-    foot: "Already paid? Call 1930 right away.",
+    foot: "Already paid? Call 1930 now.",
   };
 }
 
@@ -304,26 +304,76 @@ export async function drawCard(result, lang) {
   c.width = 1080;
   c.height = 1350;
   const g = c.getContext("2d");
-  const colour = { phishing: "#a62b22", suspicious: "#8a6410", clean: "#1d6b48" }[result.verdict];
-  const font = (px, w = 400) => `${w} ${px}px Inter, "Noto Sans Devanagari", "Nirmala UI", "Kohinoor Devanagari", system-ui, sans-serif`;
-  g.fillStyle = "#f4f3f0";
+  const colour = { phishing: "#b0182c", suspicious: "#7d5000", clean: "#0b6547" }[result.verdict];
+  const soft = { phishing: "#fbe3e4", suspicious: "#fbeccb", clean: "#d8f0e3" }[result.verdict];
+  const family = 'Anek, "Noto Sans Devanagari", "Nirmala UI", "Kohinoor Devanagari", system-ui, sans-serif';
+  const font = (px, w = 400) => `${w} ${px}px ${family}`;
+  const sample = t.title + t.step + t.foot;
+  await Promise.all([400, 600, 800].map((w) => document.fonts.load(font(50, w), sample))).catch(() => {});
+
+  g.textBaseline = "alphabetic";
+  g.fillStyle = soft;
   g.fillRect(0, 0, 1080, 1350);
-  g.fillStyle = colour;
-  g.fillRect(0, 0, 1080, 560);
+
+  // the verdict, stamped across the top
+  let size = 112;
+  let lines = [];
+  const split = (max) => {
+    g.font = font(size, 800);
+    const out = [""];
+    for (const w of t.title.split(" ")) {
+      const next = out.at(-1) ? `${out.at(-1)} ${w}` : w;
+      if (g.measureText(next).width > max && out.at(-1)) out.push(w); else out[out.length - 1] = next;
+    }
+    return out;
+  };
+  while ((lines = split(780)).length > 2 && size > 60) size -= 6;
+  // Two lines of similar length, not one long line and a leftover word.
+  for (let w = 760; lines.length === 2 && w > 300; w -= 20) {
+    const tighter = split(w);
+    if (tighter.length > 2) break;
+    lines = tighter;
+  }
+  const wide = Math.max(...lines.map((l) => g.measureText(l).width));
+  const lead = size * 1.12;
+  const boxH = lead * lines.length + 62;
+  g.save();
+  g.translate(86, 130);
+  g.rotate(-0.055);
+  g.translate(0, 50);
+  g.strokeStyle = g.fillStyle = colour;
+  g.lineWidth = 13;
+  g.beginPath();
+  g.roundRect(0, 0, wide + 92, boxH, 30);
+  g.stroke();
+  g.lineWidth = 4;
+  g.beginPath();
+  g.roundRect(15, 15, wide + 62, boxH - 30, 17);
+  g.stroke();
+  lines.forEach((l, i) => g.fillText(l, 46, 30 + lead * (i + 0.78)));
+  g.restore();
+
+  let y = 130 + boxH + 170;
+  g.fillStyle = "#1b1440";
+  if (t.kind) { g.font = font(46, 600); y = wrap(g, t.kind, 86, y, 900, 56, 2) + 18; }
+  g.font = font(52, 400);
+  wrap(g, t.step, 86, y + 6, 908, 72, 7);
+
+  // foot: what to do if it is too late, and who says so
+  g.fillStyle = VIOLET;
+  g.fillRect(0, 1180, 1080, 170);
   g.fillStyle = "#fff";
-  g.textBaseline = "top";
-  g.font = font(34, 500);
-  g.fillText("PhishDesk", 80, 76);
-  g.font = font(84, 700);
-  let y = wrap(g, t.title, 80, 190, 920, 104, 3);
-  if (t.kind) { g.font = font(40); wrap(g, t.kind, 80, y + 8, 920, 50, 1); }
-  g.fillStyle = "#1a1a1e";
-  g.font = font(50, 500);
-  wrap(g, t.step, 80, 630, 920, 74, 7);
-  g.fillStyle = "#1a1a1e";
-  g.fillRect(80, 1200, 920, 2);
-  g.font = font(40, 600);
-  g.fillText(t.foot, 80, 1236);
+  g.font = font(44, 600);
+  g.fillText(t.foot, 86, 1281);
+  g.save();
+  g.translate(900, 1205);
+  g.scale(2.1, 2.1);
+  g.strokeStyle = "#fff";
+  g.lineWidth = 8;
+  g.lineJoin = "round";
+  g.stroke(new Path2D(LINE));
+  g.fill(new Path2D(BARB));
+  g.restore();
   return new Promise((ok, fail) => c.toBlob((b) => (b ? ok(b) : fail(new Error("The card could not be drawn."))), "image/png"));
 }
 

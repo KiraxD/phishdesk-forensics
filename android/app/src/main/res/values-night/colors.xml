@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="violet">#B3A1FF</color>
+    <color name="on_violet">#191334</color>
+    <color name="page">#191334</color>
+    <color name="surface">#251D49</color>
+    <color name="ink">#F1EEFC</color>
+    <color name="ink_2">#C3BCE2</color>
+    <color name="ink_3">#A49CCB</color>
+</resources>

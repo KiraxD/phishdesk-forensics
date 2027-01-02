@@ -1,13 +1,27 @@
 // lib/samples.js
-// Three built-in sample emails. ALL hosts use reserved TLDs (.example) so that
+// Built-in samples: two messages as they arrive on a phone, and three emails. ALL hosts use reserved TLDs (.example) so that
 // enrichment never touches anything real. Each is crafted to exercise a
 // different part of the engine. Raw CRLF/folding preserved intentionally.
 
 export const SAMPLES = [
   {
+    key: "kyc",
+    name: "Bank KYC text",
+    blurb: "An SMS that says your account closes today.",
+    expected: "phishing",
+    raw: "Dear customer, your SBI YONO account will be blocked today. Update your PAN now at http://sbi-kyc-verify.example/pan and share the OTP with our officer.",
+  },
+  {
+    key: "bijli",
+    name: "बिजली बिल मैसेज",
+    blurb: "A Hindi message that threatens to cut your electricity tonight.",
+    expected: "suspicious",
+    raw: "प्रिय ग्राहक, आपका बिजली कनेक्शन आज रात 9:30 बजे काट दिया जाएगा। पिछले महीने का बिल अपडेट नहीं हुआ है। तुरंत बिजली अधिकारी को कॉल करें।",
+  },
+  {
     key: "phish",
-    name: "PayPal account-lock (phishing)",
-    blurb: "Lookalike domain, auth failures, display-name spoof, hidden link, malicious attachment.",
+    name: "Fake PayPal email",
+    blurb: "A copied brand, a hidden link and a dangerous attachment.",
     expected: "phishing",
     raw: `Return-Path: <bounce@mail-delivery92.example>
 Received: from mail-delivery92.example (unknown [203.0.113.42])
@@ -59,9 +73,9 @@ TVqQAAMAAAAEAAAA//8AALg...
   },
   {
     key: "suspicious",
-    name: "IT password reset (suspicious)",
-    blurb: "SPF softfail, Reply-To mismatch and urgency cues, but no outright forgery.",
-    expected: "suspicious",
+    name: "IT password reset",
+    blurb: "Rushes you to sign in, and replies go to someone else.",
+    expected: "phishing",
     raw: `Return-Path: <helpdesk@it-notices.example>
 Received: from relay.it-notices.example (relay.it-notices.example [198.18.4.7])
 	by mx.corp.example (Postfix) with ESMTPS id 1180C
@@ -95,8 +109,8 @@ Corp IT Help Desk
   },
   {
     key: "clean",
-    name: "Team newsletter (clean)",
-    blurb: "SPF, DKIM and DMARC all pass, aligned Return-Path, no pressure or risky links.",
+    name: "Real newsletter",
+    blurb: "Sent by who it says, with nothing to worry about.",
     expected: "clean",
     raw: `Return-Path: <news@updates.acme.example>
 Received: from out.updates.acme.example (out.updates.acme.example [198.51.100.20])

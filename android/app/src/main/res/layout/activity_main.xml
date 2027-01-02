@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#121214"
+    android:background="@color/page"
     android:padding="20dp">
 
     <LinearLayout
@@ -11,10 +12,22 @@
         android:orientation="vertical">
 
         <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="20dp"
+            android:drawablePadding="8dp"
+            android:gravity="center_vertical"
+            android:text="@string/app_name"
+            android:textColor="@color/ink"
+            android:textSize="22sp"
+            android:textStyle="bold"
+            app:drawableStartCompat="@drawable/ic_mark" />
+
+        <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="@string/intro_title"
-            android:textColor="#F2F2F4"
+            android:textColor="@color/ink"
             android:textSize="22sp"
             android:textStyle="bold" />
 
@@ -23,7 +36,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:text="@string/intro_body"
-            android:textColor="#B9B9C0"
+            android:textColor="@color/ink_2"
             android:textSize="15sp" />
 
         <TextView
@@ -31,7 +44,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:textColor="#8E8E96"
+            android:textColor="@color/ink_3"
             android:textSize="13sp" />
 
         <TextView
@@ -39,7 +52,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="24dp"
             android:text="@string/perm_notifications_title"
-            android:textColor="#F2F2F4"
+            android:textColor="@color/ink"
             android:textSize="17sp"
             android:textStyle="bold" />
 
@@ -48,7 +61,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:text="@string/perm_notifications_body"
-            android:textColor="#B9B9C0"
+            android:textColor="@color/ink_2"
             android:textSize="14sp" />
 
         <Button
@@ -56,6 +69,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
+            android:textAllCaps="false"
+            android:textColor="@color/on_violet"
             android:text="@string/btn_notifications" />
 
         <TextView
@@ -63,7 +78,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="24dp"
             android:text="@string/perm_sms_title"
-            android:textColor="#F2F2F4"
+            android:textColor="@color/ink"
             android:textSize="17sp"
             android:textStyle="bold" />
 
@@ -72,7 +87,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:text="@string/perm_sms_body"
-            android:textColor="#B9B9C0"
+            android:textColor="@color/ink_2"
             android:textSize="14sp" />
 
         <Button
@@ -80,6 +95,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
+            android:textAllCaps="false"
+            android:textColor="@color/on_violet"
             android:text="@string/btn_sms" />
 
         <TextView
@@ -87,7 +104,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="24dp"
             android:text="@string/perm_alert_title"
-            android:textColor="#F2F2F4"
+            android:textColor="@color/ink"
             android:textSize="17sp"
             android:textStyle="bold" />
 
@@ -96,7 +113,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:text="@string/perm_alert_body"
-            android:textColor="#B9B9C0"
+            android:textColor="@color/ink_2"
             android:textSize="14sp" />
 
         <Button
@@ -104,6 +121,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
+            android:textAllCaps="false"
+            android:textColor="@color/on_violet"
             android:text="@string/btn_alert" />
 
         <TextView
@@ -111,7 +130,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="28dp"
             android:text="@string/manual_title"
-            android:textColor="#F2F2F4"
+            android:textColor="@color/ink"
             android:textSize="17sp"
             android:textStyle="bold" />
 
@@ -120,7 +139,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:text="@string/manual_body"
-            android:textColor="#B9B9C0"
+            android:textColor="@color/ink_2"
             android:textSize="14sp" />
 
         <EditText
@@ -128,20 +147,22 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:background="#1C1C1F"
+            android:background="@color/surface"
             android:gravity="top"
             android:hint="@string/hint_paste"
             android:inputType="textMultiLine"
             android:minLines="5"
             android:padding="12dp"
-            android:textColor="#F2F2F4"
-            android:textColorHint="#6E6E76" />
+            android:textColor="@color/ink"
+            android:textColorHint="@color/ink_3" />
 
         <Button
             android:id="@+id/btnCheck"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
+            android:textAllCaps="false"
+            android:textColor="@color/on_violet"
             android:text="@string/btn_check" />
     </LinearLayout>
 </ScrollView>

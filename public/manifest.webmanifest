@@ -1,13 +1,13 @@
 {
-  "name": "PhishDesk — scam and phishing check",
+  "name": "PhishDesk",
   "short_name": "PhishDesk",
-  "description": "Share any suspect message to PhishDesk and get the scam or phishing pattern it matches, the lines that prove it, and the safe next step.",
+  "description": "Is this message a scam? Paste it, share it or pick a screenshot, and PhishDesk checks it on your device.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#121214",
-  "theme_color": "#121214",
+  "background_color": "#dfe9f3",
+  "theme_color": "#4527b0",
   "categories": [
     "security",
     "utilities",
@@ -24,13 +24,19 @@
       "src": "/icons/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
       "src": "/icons/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ],
   "share_target": {

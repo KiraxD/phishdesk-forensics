@@ -4362,7 +4362,7 @@ ${askText}`);
     });
     const counts = iocs.reduce((acc, i) => (acc[i.type] = (acc[i.type] || 0) + 1, acc), {});
     return {
-      tool: "Phishing Forensics Desk",
+      tool: "PhishDesk",
       reportId: report.id || "",
       createdAt: report.createdAt || (/* @__PURE__ */ new Date()).toISOString(),
       exportedAt: (/* @__PURE__ */ new Date()).toISOString(),
@@ -4568,9 +4568,23 @@ ${askText}`);
   // core/samples.js
   var SAMPLES = [
     {
+      key: "kyc",
+      name: "Bank KYC text",
+      blurb: "An SMS that says your account closes today.",
+      expected: "phishing",
+      raw: "Dear customer, your SBI YONO account will be blocked today. Update your PAN now at http://sbi-kyc-verify.example/pan and share the OTP with our officer."
+    },
+    {
+      key: "bijli",
+      name: "\u092C\u093F\u091C\u0932\u0940 \u092C\u093F\u0932 \u092E\u0948\u0938\u0947\u091C",
+      blurb: "A Hindi message that threatens to cut your electricity tonight.",
+      expected: "suspicious",
+      raw: "\u092A\u094D\u0930\u093F\u092F \u0917\u094D\u0930\u093E\u0939\u0915, \u0906\u092A\u0915\u093E \u092C\u093F\u091C\u0932\u0940 \u0915\u0928\u0947\u0915\u094D\u0936\u0928 \u0906\u091C \u0930\u093E\u0924 9:30 \u092C\u091C\u0947 \u0915\u093E\u091F \u0926\u093F\u092F\u093E \u091C\u093E\u090F\u0917\u093E\u0964 \u092A\u093F\u091B\u0932\u0947 \u092E\u0939\u0940\u0928\u0947 \u0915\u093E \u092C\u093F\u0932 \u0905\u092A\u0921\u0947\u091F \u0928\u0939\u0940\u0902 \u0939\u0941\u0906 \u0939\u0948\u0964 \u0924\u0941\u0930\u0902\u0924 \u092C\u093F\u091C\u0932\u0940 \u0905\u0927\u093F\u0915\u093E\u0930\u0940 \u0915\u094B \u0915\u0949\u0932 \u0915\u0930\u0947\u0902\u0964"
+    },
+    {
       key: "phish",
-      name: "PayPal account-lock (phishing)",
-      blurb: "Lookalike domain, auth failures, display-name spoof, hidden link, malicious attachment.",
+      name: "Fake PayPal email",
+      blurb: "A copied brand, a hidden link and a dangerous attachment.",
       expected: "phishing",
       raw: `Return-Path: <bounce@mail-delivery92.example>
 Received: from mail-delivery92.example (unknown [203.0.113.42])
@@ -4622,9 +4636,9 @@ TVqQAAMAAAAEAAAA//8AALg...
     },
     {
       key: "suspicious",
-      name: "IT password reset (suspicious)",
-      blurb: "SPF softfail, Reply-To mismatch and urgency cues, but no outright forgery.",
-      expected: "suspicious",
+      name: "IT password reset",
+      blurb: "Rushes you to sign in, and replies go to someone else.",
+      expected: "phishing",
       raw: `Return-Path: <helpdesk@it-notices.example>
 Received: from relay.it-notices.example (relay.it-notices.example [198.18.4.7])
 	by mx.corp.example (Postfix) with ESMTPS id 1180C
@@ -4658,8 +4672,8 @@ Corp IT Help Desk
     },
     {
       key: "clean",
-      name: "Team newsletter (clean)",
-      blurb: "SPF, DKIM and DMARC all pass, aligned Return-Path, no pressure or risky links.",
+      name: "Real newsletter",
+      blurb: "Sent by who it says, with nothing to worry about.",
       expected: "clean",
       raw: `Return-Path: <news@updates.acme.example>
 Received: from out.updates.acme.example (out.updates.acme.example [198.51.100.20])

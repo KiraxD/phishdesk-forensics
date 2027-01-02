@@ -1,8 +1,8 @@
-// sw.js — offline app shell for Phishing Forensics Desk.
+// sw.js — offline app shell for PhishDesk.
 // Caches the static shell so the UI installs and opens on a phone offline.
 // API responses are always network-first (never cache analyses).
 
-const CACHE = "pfd-shell-v8";
+const CACHE = "pfd-shell-v9";
 // The text reader is about 9 MB, so it is kept apart from the shell: it is
 // stored the first time somebody checks a screenshot and survives app updates.
 const READER = "pfd-reader-v1";
@@ -13,6 +13,9 @@ const SHELL = [
   "/style.css",
   "/app.js",
   "/motion.js",
+  "/brand.js",
+  "/fonts/anek-latin.woff2",
+  "/fonts/anek-devanagari.woff2",
   "/core/analyzer.js",
   "/core/parser.js",
   "/core/links.js",

@@ -23,7 +23,7 @@ function seedHistoryIfEmpty() {
   if (!config.apiToken) return; // nothing is stored without an owner
   try {
     if (listReports(1).length > 0) return;
-    for (const key of ["clean", "suspicious", "phish"]) {
+    for (const key of ["clean", "bijli", "phish"]) {
       const s = getSample(key);
       if (!s) continue;
       const result = analyze(s.raw, {});

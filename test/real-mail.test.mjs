@@ -16,6 +16,7 @@ import { withoutAdvice } from "../core/advice.js";
 import { readQr } from "../core/qr.js";
 import { buildComplaint, checkUtr } from "../core/complaint.js";
 import { findPrior, updateRecord } from "../core/history.js";
+import { SAMPLES } from "../core/samples.js";
 import { buildIOCs, iocsToCsv } from "../core/ioc.js";
 
 const b64 = (s) => Buffer.from(s).toString("base64").replace(/.{76}/g, "$&\n");
@@ -193,4 +194,8 @@ test("web pages and phone profiles as attachments are flagged", () => {
 test("small oddities alone never make a message suspicious", () => {
   const r = analyze("From: News <news@paper.example>\nSubject: Weekly round-up!!\nReturn-Path: <b@mailer.example>\nMessage-ID: <1@other.example>\n\nDear customer, the new issue is out. Click here: https://paper.example/a", {});
   assert.equal(r.verdict, "clean");
+});
+
+test("every built-in sample gets the verdict its label promises", () => {
+  for (const s of SAMPLES) assert.equal(analyze(s.raw, {}).verdict, s.expected, s.key);
 });

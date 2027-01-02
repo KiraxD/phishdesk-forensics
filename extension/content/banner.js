@@ -7,7 +7,7 @@
   if (window.PhishDeskBanner) return;
 
   const VERDICT_TEXT = {
-    phishing: "Likely phishing",
+    phishing: "Likely scam",
     suspicious: "Suspicious",
     clean: "Nothing suspicious found",
   };
@@ -19,6 +19,27 @@
     return node;
   }
 
+  // The PhishDesk mark, built with DOM calls like everything else here.
+  function logo() {
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", "4 4 50 56");
+    svg.setAttribute("class", "pd-logo");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", "PhishDesk");
+    const line = document.createElementNS(NS, "path");
+    line.setAttribute("d", "M28 47V10.5H37.5A11.9 11.9 0 0 1 37.5 34.3H28M28 46.5V47A8 8 0 0 1 12 47");
+    line.setAttribute("fill", "none");
+    line.setAttribute("stroke", "currentColor");
+    line.setAttribute("stroke-width", "8");
+    line.setAttribute("stroke-linejoin", "round");
+    const barb = document.createElementNS(NS, "path");
+    barb.setAttribute("d", "M8 47.4V34.5L21.5 44.4L16 44.8V47.4Z");
+    barb.setAttribute("fill", "currentColor");
+    svg.append(line, barb);
+    return svg;
+  }
+
   function authLine(auth) {
     if (!auth) return "";
     if (!auth.known) return "SPF, DKIM and DMARC not visible in this view";
@@ -26,7 +47,7 @@
       const s = String(v || "none");
       return s === "pass" ? "pass" : s === "none" ? "not present" : s;
     };
-    return `SPF ${mark(auth.spf)} · DKIM ${mark(auth.dkim)} · DMARC ${mark(auth.dmarc)}`;
+    return `SPF ${mark(auth.spf)}, DKIM ${mark(auth.dkim)}, DMARC ${mark(auth.dmarc)}`;
   }
 
   /**
@@ -49,6 +70,7 @@
 
     function header(verdictText, auth, reportUrl) {
       const top = el("div", "pd-top");
+      top.appendChild(logo());
       top.appendChild(el("span", "pd-verdict", verdictText));
       const a = authLine(auth);
       if (a) top.appendChild(el("span", "pd-auth", a));
@@ -104,7 +126,7 @@
       },
       update(data) {
         const verdict = data.verdict || "suspicious";
-        const pct = data.confidence != null ? ` · ${data.confidence}%` : "";
+        const pct = data.confidence != null ? `, ${data.confidence}% sure` : "";
         clear();
         root.className = `pd-banner pd-${verdict}`;
         root.appendChild(
