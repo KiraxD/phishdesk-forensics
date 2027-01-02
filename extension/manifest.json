@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "PhishDesk \u2014 phishing verdict banner",
-  "version": "1.2.0",
+  "name": "PhishDesk — phishing verdict banner",
+  "version": "1.3.0",
   "description": "Reads the email open in Gmail or Outlook web and puts a PhishDesk verdict banner above it. The analysis runs inside the extension; nothing is uploaded.",
   "minimum_chrome_version": "116",
   "icons": {

@@ -5,7 +5,8 @@
 
 import { defang, defangHost } from "./defang.js";
 import { detectHomoglyph, punycodeToUnicode } from "./homoglyph.js";
-import { BRANDS, isBrandDomain, brandForHost, brandsInText, brandTokens } from "./brands.js";
+import { BRANDS, isBrandDomain, brandForHost, brandsInText, brandTokens, isBankIn } from "./brands.js";
+import { decodeEntities, htmlToText, looksHtml } from "./mime.js";
 
 const SHORTENERS = new Set([
   "bit.ly", "tinyurl.com", "goo.gl", "t.co", "ow.ly", "buff.ly", "is.gd",
@@ -14,6 +15,8 @@ const SHORTENERS = new Set([
   "short.gy", "shorte.st", "adf.ly", "bit.do", "soo.gd", "t.ly", "tiny.one",
   "urlz.fr", "x.co", "q.gs", "u.to", "vzturl.com", "trib.al",
 ]);
+
+const CHEAP_TLD = /\.(?:online|site|shop|store|live|app|support|help|xyz|top|icu|vip|club|info|click|link|buzz|cfd|sbs|website|space|pro|tk|ml|ga|cf|gq|cc|in\.net)$/;
 
 // Query parameters that carry a destination. When one of these holds a URL, the
 // link is a redirector: the host you see is not the site you land on.
@@ -39,13 +42,41 @@ export function normaliseLabel(label) {
     .replace(/[^a-z]/g, "");
 }
 
-/** Get the registrable-ish domain (last two labels) of a host. */
+// Places where anyone can publish a page under somebody else's domain. The owner
+// of the page is the label in front, so each one is its own "domain" here, and a
+// link to one says nothing about who wrote the page.
+const SHARED_HOSTS = [
+  "github.io", "gitlab.io", "web.app", "firebaseapp.com", "vercel.app", "netlify.app",
+  "pages.dev", "workers.dev", "r2.dev", "herokuapp.com", "onrender.com", "glitch.me",
+  "weebly.com", "wixsite.com", "wixstudio.com", "webflow.io", "framer.app", "framer.website",
+  "blogspot.com", "square.site", "godaddysites.com", "000webhostapp.com", "replit.app",
+  "repl.co", "surge.sh", "ngrok.io", "ngrok-free.app", "trycloudflare.com", "dweb.link",
+  "azurewebsites.net", "web.core.windows.net", "blob.core.windows.net", "translate.goog",
+  "s3.amazonaws.com", "run.app", "amplifyapp.com", "azurestaticapps.net", "dns.army", "duckdns.org", "storage.googleapis.com", "sites.google.com", "myshopify.com", "lovable.app",
+];
+
+/** The shared hosting service a host sits on, or "". */
+export function sharedHost(host) {
+  const h = String(host || "").toLowerCase();
+  return SHARED_HOSTS.find((s) => h === s || h.endsWith("." + s)) || "";
+}
+
+/** Form builders: a page that collects answers for whoever made it. */
+export function isFormPage(url) {
+  return /^https?:\/\/(?:forms\.gle\/|docs\.google\.com\/forms|forms\.office\.com|forms\.cloud\.microsoft|[\w-]+\.typeform\.com|(?:www\.)?jotform\.com|form\.jotform\.com)/i.test(String(url || ""));
+}
+
+/** Get the registrable-ish domain of a host. */
 export function registrableDomain(host) {
   if (!host) return "";
   const labels = host.toLowerCase().split(".");
   if (labels.length <= 2) return host.toLowerCase();
+  const shared = sharedHost(host);
+  if (shared) return labels.slice(-(shared.split(".").length + 1)).join(".");
   // crude eTLD handling for common 2-level public suffixes
   const twoLevel = new Set([
+    "bank.in", "fin.in", "edu.in", "nic.in", "res.in", "mil.in", "in.net", "gov.au", "org.au", "net.au",
+    "ac.uk", "me.uk", "ltd.uk", "plc.uk", "gov.br", "net.br", "org.br", "com.de", "com.ua", "ac.jp", "ne.jp", "or.jp",
     "co.uk", "com.au", "co.jp", "co.nz", "com.br", "co.in", "org.uk", "gov.uk",
     "co.za", "com.sg", "com.my", "co.id", "com.mx", "co.kr", "com.tr", "gov.in",
     "ac.in", "net.in", "org.in", "firm.in", "gen.in", "ind.in", "co.il", "com.cn",
@@ -76,13 +107,17 @@ export function embeddedUrl(url) {
   } catch {
     return null;
   }
+  const own = registrableDomain(parsed.hostname);
+  const googleRedirect = /(^|\.)google\.[a-z.]+$/.test(parsed.hostname) && parsed.pathname === "/url";
   for (const [k, v] of parsed.searchParams) {
-    if (!REDIRECT_PARAMS.includes(k.toLowerCase())) continue;
+    if (!REDIRECT_PARAMS.includes(k.toLowerCase()) && !(googleRedirect && k === "q")) continue;
     const value = String(v || "").trim();
     if (!/^(?:https?:)?\/\/|^[a-z0-9-]+(?:\.[a-z0-9-]+)+\//i.test(value)) continue;
     const absolute = value.startsWith("//") ? `https:${value}` : value.startsWith("http") ? value : `https://${value}`;
     try {
       const inner = new URL(absolute);
+      // A sign-in page that returns you to its own site is not hiding anything.
+      if (registrableDomain(inner.hostname) === own) continue;
       return { param: k, url: absolute, host: inner.hostname.toLowerCase() };
     } catch {
       continue;
@@ -113,7 +148,7 @@ export function classifyHost(host) {
 
   if (!ipLit && reg) {
     // The host is (or is under) a brand's own domain: nothing to accuse it of.
-    const owner = brandForHost(host);
+    const owner = brandForHost(host) || (isBankIn(host) ? { brand: "", name: "a regulated Indian bank" } : null);
     if (owner) {
       return { host, registrable: reg, flags, lookalike: null, homoglyph: null, shownHost: punycodeToUnicode(host), owner };
     }
@@ -128,8 +163,8 @@ export function classifyHost(host) {
   }
 
   const labels = host.split(".").filter(Boolean);
-  const regLabel = labels.length >= 2 ? labels[labels.length - 2] : labels[0] || "";
-  const subLabels = labels.slice(0, Math.max(0, labels.length - 2));
+  const regLabel = reg.split(".")[0] || "";
+  const subLabels = labels.slice(0, Math.max(0, labels.length - reg.split(".").length));
 
   // A brand used as a *subdomain* of somebody else's domain:
   // paypal.com.account-check.example. The registrable domain belongs to the
@@ -158,7 +193,9 @@ export function classifyHost(host) {
     for (const b of BRANDS) {
       if (isBrandDomain(host, b)) continue;
       const names = brandTokens(b);
-      if (names.includes(regLabel)) continue; // the registrable label is the brand's own name
+      // amazon.de is Amazon in another country; sbi.online is anyone's for a few
+      // rupees. Only endings that are sold in bulk count against the exact name.
+      if (names.includes(regLabel) && !CHEAP_TLD.test(host)) continue;
       if (names.some((tok) => hostTokens.includes(tok))) {
         flags.push("brand-domain");
         break;
@@ -195,15 +232,28 @@ export function classifyHost(host) {
   };
 }
 
+// Scam SMS and WhatsApp messages often write the link without "https://", because
+// the phone still makes it tappable. Only endings people actually register are
+// read this way, so "file.js" and "e.g." stay words.
+const BARE_LINK = /(^|[\s(<"':>,])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){1,5}(?:com|in|net|org|info|xyz|top|online|site|shop|club|live|app|co|io|me|cc|link|click|icu|vip|store|website|space|tech|biz|us|uk|ly|gd|pro|help|support|cfd|sbs|buzz|tk|ml|ga|cf|gq)(?:\/[^\s<>"')\]]*)?)(?=$|[\s)>"',;:!?.])/g;
+
 /** Extract URLs from a plain-text blob. */
 function extractPlainUrls(text) {
   const urls = [];
   const re = /\b(?:https?:\/\/|www\.)[^\s<>"')\]]+/gi;
   let m;
-  while ((m = re.exec(text))) {
-    let u = m[0].replace(/[.,;:!?]+$/, "");
+  const rest = text.replace(re, (u) => {
+    u = u.replace(/[.,;:!?]+$/, "");
     if (u.toLowerCase().startsWith("www.")) u = "http://" + u;
     urls.push({ url: u, text: u, source: "text" });
+    return " ";
+  });
+  BARE_LINK.lastIndex = 0;
+  while ((m = BARE_LINK.exec(rest))) {
+    const shown = m[2].replace(/[.,;:!?]+$/, "");
+    const name = shown.split("/")[0].split(".").slice(-2)[0];
+    if (name.length < 3 && !shown.includes("/")) continue;
+    urls.push({ url: "http://" + shown, text: shown, source: "text" });
   }
   return urls;
 }
@@ -211,22 +261,46 @@ function extractPlainUrls(text) {
 /** Extract <a href> links (with their visible text) from HTML. */
 function extractHtmlLinks(html) {
   const links = [];
-  const re = /<a\b[^>]*?href\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>([\s\S]*?)<\/a>/gi;
+  // [^<>] rather than [^>]: a broken tag ends at the next one, so a body full of
+  // "<a <a <a" costs one pass instead of one pass per tag.
+  const re = /<a\b[^<>]*?\bhref\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))[^<>]*>/gi;
+  const lower = html.toLowerCase();
   let m;
+  let stripped = "";
+  let at = 0;
   while ((m = re.exec(html))) {
-    const href = (m[2] ?? m[3] ?? m[4] ?? "").trim();
-    if (!href || /^(mailto:|tel:|#|javascript:)/i.test(href)) continue;
-    const anchorText = m[5]
-      .replace(/<[^>]+>/g, " ")
-      .replace(/&nbsp;/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
-    links.push({ url: href, text: anchorText || href, source: "html" });
+    stripped += html.slice(at, m.index) + " ";
+    const end = re.lastIndex;
+    let close = lower.indexOf("</a", end);
+    const next = lower.indexOf("<a ", end);
+    if (close < 0 || (next >= 0 && next < close)) close = next < 0 ? end : next;
+    at = close;
+    const href = decodeEntities(m[2] ?? m[3] ?? m[4] ?? "").replace(/[\t\n\r]/g, "").trim();
+    if (!href || /^(mailto:|tel:|sms:|#|javascript:|data:|cid:)/i.test(href)) continue;
+    if (!/^(?:https?:)?\/\/|^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:[/?#:]|$)/i.test(href)) continue; // relative or template
+    const url = href.startsWith("//") ? "https:" + href : /^[a-z]+:\/\//i.test(href) ? href : "http://" + href;
+    const anchorText = decodeEntities(html.slice(end, close).replace(/<[^<>]+>/g, " ")).replace(/\s+/g, " ").trim();
+    links.push({ url, text: anchorText || url, source: "html" });
   }
+  stripped += html.slice(at);
   // also catch bare urls elsewhere in html
-  const stripped = html.replace(/<a\b[\s\S]*?<\/a>/gi, " ").replace(/<[^>]+>/g, " ");
-  for (const u of extractPlainUrls(stripped)) links.push(u);
+  for (const u of extractPlainUrls(htmlToText(stripped))) links.push(u);
   return links;
+}
+
+/**
+ * Mail security gateways rewrite links so a click passes through them. The
+ * destination is inside, and that is the address worth judging.
+ */
+function unwrap(url) {
+  try {
+    const u = new URL(url);
+    if (/\.safelinks\.protection\.outlook\.com$/i.test(u.hostname)) {
+      const inner = u.searchParams.get("url");
+      if (inner && /^https?:\/\//i.test(inner)) return inner;
+    }
+  } catch { /* not a URL: leave it */ }
+  return url;
 }
 
 function hostOf(url) {
@@ -244,7 +318,8 @@ function textDestMismatch(link) {
   if (link.source !== "html") return null;
   const t = link.text.trim();
   // anchor text that itself contains a url or a bare domain
-  const textUrlMatch = t.match(/\b((?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[^\s]*)?)/i);
+  if (t.length > 200) return null;
+  const textUrlMatch = t.match(/^\W*((?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[^\s]*)?)\W*$/i);
   if (!textUrlMatch) return null;
   const shownHost = hostOf(
     textUrlMatch[1].startsWith("http") ? textUrlMatch[1] : "http://" + textUrlMatch[1]
@@ -281,8 +356,10 @@ function anchorBrandMismatch(link) {
  */
 export function extractLinks(body) {
   body = String(body || "");
-  const isHtml = /<a\b|<html|<body|<div|<table|<p\b/i.test(body);
-  const raw = isHtml ? extractHtmlLinks(body) : extractPlainUrls(body);
+  const isHtml = looksHtml(body);
+  const raw = (isHtml ? extractHtmlLinks(body) : extractPlainUrls(body))
+    .slice(0, 400)
+    .map((l) => ({ ...l, url: unwrap(l.url) }));
 
   // de-dupe by url+text
   const seen = new Set();
@@ -299,6 +376,10 @@ export function extractLinks(body) {
     if (mismatch) cls.flags.push("text-mismatch");
     if (anchorBrand) cls.flags.push("anchor-brand-mismatch");
     if (embedded) cls.flags.push("open-redirect-param");
+    if (sharedHost(host)) cls.flags.push("shared-host");
+    if (isFormPage(l.url)) cls.flags.push("form-page");
+    if (/\.(?:apk|xapk|apks)(?:[?#]|$)/i.test(l.url)) cls.flags.push("app-download");
+    else if (/\.(?:exe|msi|scr|bat|vbs|js|hta|iso|jar|ps1|lnk)(?:[?#]|$)/i.test(l.url.replace(/^https?:\/\/[^/?#]+/i, ""))) cls.flags.push("program-download");
     links.push({
       url: l.url,
       text: l.text,

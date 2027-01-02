@@ -18,6 +18,11 @@ const DOCUMENT_EXT = new Set([
   "jpg", "jpeg", "png", "gif", "zip", "rar", "7z", "html", "htm", "xml", "json",
 ]);
 
+// A web page in an attachment opens a fake login from the reader's own disk, where
+// no link checker looks. A .mobileconfig hands over control of an iPhone.
+const PAGE_EXT = new Set(["html", "htm", "shtml", "xhtml", "mht", "svg"]);
+const PROFILE_EXT = new Set(["mobileconfig"]);
+
 const MACRO_EXT = new Set(["docm", "xlsm", "pptm", "dotm", "xlsb"]);
 
 // Declared content type -> the extensions it can legitimately carry.
@@ -52,6 +57,8 @@ function classifyFilename(name) {
 
   if (EXECUTABLE_EXT.has(ext)) flags.push("executable");
   if (MACRO_EXT.has(ext)) flags.push("macro-enabled");
+  if (PAGE_EXT.has(ext)) flags.push("web-page");
+  if (PROFILE_EXT.has(ext)) flags.push("device-profile");
 
   // double extension: second-to-last is a document ext and last is executable,
   // or there are >=2 "extension-looking" trailing parts with a risky final one.

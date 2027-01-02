@@ -1,24 +1,24 @@
-// app.js — Phishing Forensics Desk (presentation layer).
+// app.js — PhishDesk (presentation layer).
 // One router + one component set serve both design directions:
-//   "/"  and "/<screen>"       → Direction B (premium dark), the default
-//   "/b" and "/b/<screen>"     → Direction A (clean light)
-//   "/r/<id>" and "/b/r/<id>"  → read-only shared report in each direction.
-// The directions differ only by CSS tokens (set via a class on #root) and a few
-// layout details — all logic, data, and markup are shared.
+// Light and dark differ only by CSS tokens (a class on #root). The phone's setting
+// decides until somebody presses the switch; old "/b" links still open.
 
 import { analyze } from "/core/analyzer.js";
 import { parseEmail } from "/core/parser.js";
-import { updateRecord, senderKey } from "/core/history.js";
+import { updateRecord, senderKey, findPrior } from "/core/history.js";
+import { extractImages } from "/core/mime.js";
 import { narrate } from "/core/summary.js";
 import { SAMPLES, getSample } from "/core/samples.js";
 import { buildIOCs, iocsToCsv } from "/core/ioc.js";
 import * as M from "/motion.js";
+import { mark } from "/brand.js";
+import { readPicture, qrInImages, paidHtml, wirePaid, drawCard } from "/features.js";
 
 const root = document.getElementById("root");
 const toastEl = document.getElementById("toast");
 const themeMeta = document.getElementById("themeColor");
 
-const state = { report: null, direction: "b" };
+const state = { report: null, direction: "a", land: false };
 // Last numbers rolled, so a re-render only animates the digits that changed.
 const lastNums = { confidence: null, score: null };
 
@@ -46,11 +46,6 @@ function senderStore() {
 }
 function senderSave(map) {
   try { localStorage.setItem(SENDER_KEY, JSON.stringify(map)); } catch {}
-}
-function senderGet(address) {
-  const key = senderKey(address);
-  if (!key) return null;
-  return senderStore()[key] || null;
 }
 function newLocalId() {
   return (crypto.randomUUID && crypto.randomUUID()) || `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -83,11 +78,14 @@ const I = {
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>',
   share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v7a1 1 0 001 1h14a1 1 0 001-1v-7"/><path d="M12 15V4M8.5 7.5L12 4l3.5 3.5"/></svg>',
   mail: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M4 7l8 6 8-6"/></svg>',
+  image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V6a2 2 0 012-2h3M15 4h3a2 2 0 012 2v3M20 15v3a2 2 0 01-2 2h-3M9 20H6a2 2 0 01-2-2v-3"/><path d="M8 10h8M8 14h5"/></svg>',
+  sun: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/></svg>',
+  moon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M20 14.2A8.3 8.3 0 1 1 9.8 4a6.6 6.6 0 0 0 10.2 10.2z"/></svg>',
   link: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 15l6-6"/><path d="M11 6l1-1a4 4 0 015.6 5.6l-2 2"/><path d="M13 18l-1 1A4 4 0 016.4 13.4l2-2"/></svg>',
 };
 
 const TABS = [
-  { key: "intake", route: "/", label: "Intake" },
+  { key: "intake", route: "/", label: "Check" },
   { key: "verdict", route: "/verdict", label: "Verdict", needsReport: true },
   { key: "headers", route: "/analysis", label: "Headers", needsReport: true },
   { key: "links", route: "/links", label: "Links", needsReport: true },
@@ -95,14 +93,20 @@ const TABS = [
 ];
 
 // ---------- routing ----------
-function parseLocation() {
-  const path = location.pathname;
-  const direction = path === "/b" || path.startsWith("/b/") ? "a" : "b";
-  let inner = direction === "a" ? path.slice(2) || "/" : path;
-  if (inner === "") inner = "/";
-  return { direction, inner };
+const THEME_KEY = "pfd:theme";
+const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
+function theme() {
+  let saved = null;
+  try { saved = localStorage.getItem(THEME_KEY); } catch { /* follow the system */ }
+  return saved === "light" ? "a" : saved === "dark" ? "b" : systemDark.matches ? "b" : "a";
 }
-const base = (dir) => (dir === "a" ? "/b" : "");
+systemDark.addEventListener("change", () => render());
+
+function parseLocation() {
+  const path = location.pathname.replace(/^\/b(?=\/|$)/, "") || "/";
+  return { direction: theme(), inner: path };
+}
+const base = () => "";
 
 function go(route, replace = false) {
   const target = route === "/" ? base(state.direction) || "/" : base(state.direction) + route;
@@ -118,10 +122,7 @@ document.addEventListener("click", (e) => {
   const sw = e.target.closest("[data-switch]");
   if (sw) {
     e.preventDefault();
-    const { direction, inner } = parseLocation();
-    const other = direction === "b" ? "a" : "b";
-    const target = inner === "/" ? (base(other) || "/") : base(other) + inner;
-    history.pushState({}, "", target);
+    try { localStorage.setItem(THEME_KEY, theme() === "b" ? "light" : "dark"); } catch { /* lasts until reload */ }
     render();
   }
 });
@@ -140,26 +141,24 @@ document.addEventListener("click", async (e) => {
 });
 
 // ---------- chrome ----------
-function chrome(active, { showNav = true, report = false } = {}) {
-  const dir = state.direction;
-  const other = dir === "b" ? "View light" : "View dark";
-  const navHtml = showNav ? `<nav class="nav">${TABS.map((t) => {
-    const disabled = t.needsReport && !state.report;
-    return `<button data-go="${t.route}" class="${active === t.key ? "active" : ""}" ${disabled ? "disabled" : ""}>${t.label}</button>`;
-  }).join("")}<span class="nav-pill" aria-hidden="true"></span></nav>` : "";
+function chrome(active, { showNav = true } = {}) {
+  const dark = state.direction === "b";
+  // Verdict, Headers and Links exist once there is a report; before that they
+  // would only be three things that do not work.
+  const tabs = TABS.filter((t) => !t.needsReport || state.report);
+  const navHtml = showNav ? `<nav class="nav">${tabs.map((t) =>
+    `<button data-go="${t.route}" class="${active === t.key ? "active" : ""}" ${active === t.key ? 'aria-current="page"' : ""}>${t.label}</button>`
+  ).join("")}<span class="nav-pill" aria-hidden="true"></span></nav>` : "";
   return `
-    <div class="topbar">
-      <a class="mark" data-go="/" aria-label="Phishing Forensics Desk home">${I.shield}</a>
-      <div class="brand-text">
-        <a class="brand-name" data-go="/" style="color:inherit">Phishing Forensics Desk</a>
-        <span class="brand-tag">Scam &amp; phishing forensics</span>
-      </div>
-      <span class="sp"></span>
-      <a class="dir-toggle" href="#" data-switch>${other}</a>
-    </div>
+    <header class="topbar">
+      <a class="logo" href="/" data-go="/" aria-label="PhishDesk, check a message">${mark('aria-hidden="true"')}<span>PhishDesk</span></a>
+      <button class="theme" data-switch aria-label="Switch to ${dark ? "light" : "dark"} colours">${dark ? I.sun : I.moon}</button>
+    </header>
     ${navHtml}
   `;
 }
+
+const foot = () => `<footer class="foot">${mark('aria-hidden="true"')}<span>PhishDesk checks messages on your device. It can be wrong, so when money is involved, call someone you trust.</span></footer>`;
 
 function paint(active, bodyHtml, opts) {
   // The direction class goes on <body> (so its themed background resolves) and
@@ -167,8 +166,8 @@ function paint(active, bodyHtml, opts) {
   const cls = state.direction === "b" ? "dir-b" : "";
   document.body.className = cls;
   root.className = cls;
-  themeMeta.setAttribute("content", state.direction === "b" ? "#121214" : "#f4f3f0");
-  root.innerHTML = `<div class="shell">${chrome(active, opts)}${bodyHtml}</div>`;
+  themeMeta.setAttribute("content", state.direction === "b" ? "#191334" : "#dfe9f3");
+  root.innerHTML = `<div class="shell">${chrome(active, opts)}<main>${bodyHtml}</main>${foot()}</div>`;
   M.afterPaint();
   window.scrollTo(0, 0);
 }
@@ -178,9 +177,12 @@ async function render() {
   state.direction = direction;
 
   if (inner === "/share") return renderShared();
+  if (inner === "/paid") return renderPaid();
 
   const reportMatch = inner.match(/^\/r\/(.+)$/);
   if (reportMatch) return renderReport(reportMatch[1]);
+
+  if (!state.report) { try { loadReport(sessionStorage.getItem("pfd:lastId")); } catch { /* nothing checked yet */ } }
 
   let active = "intake";
   if (inner === "/analysis") active = "headers";
@@ -201,7 +203,7 @@ async function render() {
   else if (active === "history") renderHistory();
 }
 
-function analyzeLocal(raw) {
+function analyzeLocal(raw, { qr = [] } = {}) {
   // Runs entirely in this page: no request, no upload.
   // The From address has to be read before the analysis so the sender's own
   // history can go in as evidence; parsing twice is cheap and keeps the engine's
@@ -210,10 +212,10 @@ function analyzeLocal(raw) {
   let parsed = null;
   try {
     parsed = parseEmail(raw);
-    prior = senderGet(parsed.from?.address);
+    prior = findPrior(senderStore(), parsed.from?.address, parsed.from?.display);
   } catch { /* a message that will not parse still gets analysed below */ }
 
-  const result = analyze(raw, {}, prior ? { history: prior } : {});
+  const result = analyze(raw, {}, { qr, ...(prior ? { history: prior } : {}) });
   result.summary = narrate(result);
 
   // Fold this message into the sender's record for next time.
@@ -225,8 +227,9 @@ function analyzeLocal(raw) {
       const moneyRequest = (result.findings || []).some((f) =>
         ["content-walletAddress", "content-upiVpa", "content-upiCollect", "content-paymentAccountRequest", "content-bec"].includes(f.id)
       );
-      store[key] = updateRecord(store[key] || prior, {
+      store[key] = updateRecord(store[key] || null, {
         fromAddress: parsed?.from?.address,
+        fromName: parsed?.from?.display,
         fromDomain: parsed?.from?.domain,
         linkDomains,
         pressureCount: (result.pressureHits || []).length,
@@ -266,33 +269,49 @@ function mdToHtml(md) {
   return html;
 }
 
+const upiOnly = (res) => res.verdict === "clean" && (res.qr || []).find((q) => q.kind === "upi");
+
 function verdictLabel(v, res) {
+  if (res && upiOnly(res)) return "Asks you to pay";
   if (res && res.scam && res.scam.primary) {
-    return v === "phishing" ? "Likely scam" : "Possible scam";
+    return v === "phishing" ? "Likely scam" : v === "suspicious" ? "Possible scam" : "Looks clean";
   }
-  return v === "phishing" ? "Likely phishing" : v === "suspicious" ? "Suspicious" : "Looks clean";
+  return v === "phishing" ? "Likely scam" : v === "suspicious" ? "Suspicious" : "Looks clean";
+}
+
+// The bar is the score itself, so its bands end where the verdict changes.
+const lo = -40, hi = 120, SUSPICIOUS_AT = 18, PHISHING_AT = 40;
+const share = (a, b) => ((b - a) / (hi - lo)) * 100;
+const SCALE = [["clean", share(lo, SUSPICIOUS_AT)], ["susp", share(SUSPICIOUS_AT, PHISHING_AT)], ["phish", share(PHISHING_AT, hi)]];
+
+/** The one thing to do next, in the plainest words the report has. */
+function nextStep(res) {
+  if (upiOnly(res)) return "Scanning it and entering your PIN sends money out. Pay only if you know who this is.";
+  if (res.scam?.primary && res.verdict !== "clean") return res.scam.primary.nextStep;
+  return res.summary?.lines?.[2] || "";
 }
 
 function heroBlock(res) {
   const v = res.verdict;
-  const lo = -40, hi = 120;
-  const pos = Math.max(2, Math.min(98, ((res.score - lo) / (hi - lo)) * 100));
-  return `<div class="hero">
-    <div class="hero-num"><span class="num-roll" data-roll="confidence">0</span><span class="pct">%</span></div>
-    <div class="hero-conf">confidence</div>
-    <div class="hero-label ${v}">${verdictLabel(v, res)}</div>
-    ${res.scam && res.scam.primary ? `<div class="hero-cat">${esc(res.scam.primary.name)}</div>` : ""}
-    <div class="hero-sub">Weighted score <span class="num-roll" data-roll="score">0</span> · ${res.findings.length} signals examined</div>
+  const tone = upiOnly(res) ? "suspicious" : v;
+  const pos = Math.max(3, Math.min(97, ((res.score - lo) / (hi - lo)) * 100));
+  return `<section class="hero-card ${tone}">
+    <h1 class="stamp ${tone} ${state.land ? "land" : ""}">${verdictLabel(v, res)}</h1>
+    ${res.scam && res.scam.primary && v !== "clean" ? `<p class="hero-cat">${esc(res.scam.primary.name)}</p>` : ""}
+    <p class="hero-next">${esc(nextStep(res))}</p>
     <div class="scale">
       <div class="scale-track">
-        <div class="scale-seg clean" style="width:36%"></div>
-        <div class="scale-seg susp" style="width:25%"></div>
-        <div class="scale-seg phish" style="width:39%"></div>
+        ${SCALE.map(([cls, w]) => `<div class="scale-seg ${cls}" style="width:${w}%"></div>`).join("")}
         <div class="scale-dot" style="left:${pos.toFixed(1)}%"></div>
       </div>
-      <div class="scale-labels"><span>Clean</span><span>Suspicious</span><span>Phishing</span></div>
+      <div class="scale-labels" aria-hidden="true"><span style="width:${SCALE[0][1]}%">Clean</span><span>Suspicious</span><span>Scam</span></div>
     </div>
-  </div>`;
+    <dl class="hero-nums">
+      <div><dt>Confidence</dt><dd><span class="num-roll" data-roll="confidence">${res.confidence}</span>%</dd></div>
+      <div><dt>Score</dt><dd><span class="num-roll" data-roll="score">${res.score}</span></dd></div>
+      <div><dt>${res.signalCount === 1 ? "Warning sign" : "Warning signs"}</dt><dd>${res.signalCount ?? 0}</dd></div>
+    </dl>
+  </section>`;
 }
 
 function citeHtml(ev) {
@@ -321,8 +340,8 @@ function findingHtml(f, idx) {
 
 function evidenceCard(res) {
   return `<div class="card">
-    <div class="sec-row"><h2 class="sec">Evidence chain</h2><span class="sec-count">${res.findings.length} findings</span></div>
-    <p class="tiny" style="margin:-6px 0 8px">Each observation carries a fixed weight that sums to the score — and cites the exact header line or artifact behind it.</p>
+    <div class="sec-row"><h2 class="sec">Evidence</h2><span class="sec-count">${res.findings.length} ${res.findings.length === 1 ? "finding" : "findings"}</span></div>
+    <p class="tiny" style="margin:-6px 0 8px">Each sign has a fixed weight, and the weights add up to the score. Tap one for the line behind it.</p>
     <div class="evidence">${res.findings.map(findingHtml).join("")}</div>
   </div>`;
 }
@@ -387,9 +406,8 @@ function scamCard(res) {
   const hits = (p.hits || []).slice(0, 4).map((h) => `
     <li><b>${esc(h.label)}</b>${h.quote ? `<span class="scam-quote">“${esc(h.quote)}”</span>` : ""}</li>`).join("");
   return `<div class="card scam-card">
-    <div class="sec-row"><h2 class="sec">Scam type</h2><span class="sec-count">${esc(p.name)}</span></div>
+    <h2 class="sec">What gave it away</h2>
     <ul class="scam-hits">${hits}</ul>
-    <div class="scam-next"><span class="sn-k">Safe next step</span><p>${esc(p.nextStep)}</p></div>
     ${s.all.length > 1 ? `<p class="subnote">Other patterns present: ${s.all.slice(1).map((a) => esc(a.name)).join(", ")}.</p>` : ""}
   </div>`;
 }
@@ -406,8 +424,8 @@ function download(name, text, type) {
 function exportCard(rep) {
   const id = esc(rep.id);
   return `<div class="card">
-    <h2 class="sec" style="margin-bottom:6px">Export indicators</h2>
-    <p class="note" style="margin-bottom:14px">Every domain, URL (defanged), address, hop IP and attachment in this message, as CSV for a ticket or JSON for a SIEM. Built in this page from the report on screen.</p>
+    <h2 class="sec">Export indicators</h2>
+    <p class="note" >Every domain, URL (defanged), address, hop IP and attachment in this message, as CSV for a ticket or JSON for a SIEM. Built in this page from the report on screen.</p>
     <div class="row">
       <button class="btn" data-export="csv">${I.arrow}<span>Download CSV</span></button>
       <button class="btn" data-export="json">${I.arrow}<span>Download JSON</span></button>
@@ -448,6 +466,10 @@ function linkItemHtml(l) {
     "ip-literal": ["risk", "IP-literal host"], "text-mismatch": ["risk", "Text ≠ destination"],
     "shortener": ["warn", "URL shortener"],
     "homoglyph": ["risk", "Homoglyph domain"],
+    "brand-domain": ["risk", "Brand name, not the brand"], "brand-subdomain": ["risk", "Brand as a subdomain"],
+    "anchor-brand-mismatch": ["warn", "Text names another brand"], "open-redirect-param": ["warn", "Hides its destination"],
+    "shared-host": ["warn", "Free hosting"], "form-page": ["warn", "Public form"],
+    "app-download": ["risk", "Installs an app"], "program-download": ["risk", "Downloads a program"],
   };
   const tags = l.flags.length
     ? l.flags.map((f) => { const [c, t] = labels[f] || ["", f]; return `<span class="tag ${c}">${esc(t)}</span>`; }).join("")
@@ -489,8 +511,8 @@ function linkItemHtml(l) {
 }
 
 function attachmentItemHtml(a) {
-  const risky = a.flags.some((f) => ["executable", "double-extension", "rtl-override", "macro-enabled"].includes(f));
-  const nice = { "executable": "Executable", "double-extension": "Double extension", "macro-enabled": "Macro-enabled", "rtl-override": "Right-to-left override" };
+  const risky = a.flags.some((f) => ["executable", "double-extension", "rtl-override", "macro-enabled", "web-page", "device-profile"].includes(f));
+  const nice = { "executable": "Executable", "double-extension": "Double extension", "macro-enabled": "Macro-enabled", "rtl-override": "Right-to-left override", "web-page": "Web page", "device-profile": "Changes device settings" };
   const tags = a.flags.length
     ? a.flags.map((f) => `<span class="tag ${risky ? "risk" : "warn"}">${esc(nice[f] || f)}</span>`).join("")
     : `<span class="tag ok">No risky traits</span>`;
@@ -504,43 +526,31 @@ function emptyHtml(msg) {
 // ---------- Intake ----------
 function renderIntake() {
   paint("intake", `
-    <p class="eyebrow">Forensic intake</p>
-    <h1 class="title">Read a suspect message like an analyst.</h1>
-    <p class="subtitle">Paste a raw email, drop an <code>.eml</code>, or try a sample. You get an explainable verdict: the scam or phishing pattern it matches, the exact lines that triggered it, and the safe next step.</p>
+    <h1 class="title">Is this message a scam?</h1>
+    <p class="subtitle">Paste it or pick a screenshot. It is checked on this device and never uploaded.</p>
 
-    <div class="intake-2col">
-      <div class="card stack">
-        <h2 class="sec">Paste the raw email</h2>
-        <textarea class="field" id="raw" placeholder="Return-Path: <...>
-Received: from ...
-Authentication-Results: ...
-From: ...
-Subject: ...
-
-(message body)"></textarea>
-        <div class="row">
-          <button class="btn primary grow" id="analyzeBtn">${I.search}<span>Analyze</span></button>
-          <button class="btn" id="clearBtn">Clear</button>
-        </div>
-        <label class="drop" id="drop" for="file">
-          <span class="di">${I.upload}</span>
-          <span><strong>Drop a .eml file</strong> or tap to browse</span>
-          <input type="file" id="file" accept=".eml,.txt,message/rfc822,text/plain" hidden />
-        </label>
+    <div class="slip" id="drop">
+      <textarea class="field" id="raw" aria-label="Message to check" placeholder="Paste an SMS, a WhatsApp message or a full email">${esc(state.draft || "")}</textarea>
+      <div class="slip-tools">
+        <button class="btn" id="picBtn">${I.image}<span>Screenshot or QR</span></button>
+        <button class="btn" id="fileBtn">${I.mail}<span>Email file</span></button>
+        <button class="btn" id="clearBtn">Clear</button>
       </div>
-
-      <div>
-        <div class="card">
-          <h2 class="sec" style="margin-bottom:6px">Try a sample</h2>
-          <div class="samples" id="samples"><p class="tiny" style="padding:12px 0">Loading…</p></div>
-        </div>
-        <div class="card flat">
-          <h2 class="sec" style="margin-bottom:12px">How the verdict works</h2>
-          <p class="note">Authentication (SPF, DKIM, DMARC), sender and reply-path alignment, lookalike domains, link structure, domain age, attachment types and pressure language each carry a fixed weight. The weights sum to a score that maps to clean, suspicious, or phishing — and every finding links back to its source.</p>
-          <p class="note">No email is ever sent and no address in the message is contacted. Only links found in the message are checked, with a short timeout, and the samples use <code>.example</code> domains so nothing real is touched.</p>
-        </div>
-      </div>
+      <div class="slip-go"><button class="btn primary" id="analyzeBtn">${I.search}<span>Check message</span></button></div>
+      <input type="file" id="pic" accept="image/*" hidden />
+      <input type="file" id="file" accept=".eml,.txt,message/rfc822,text/plain" hidden />
     </div>
+
+    <button class="paid-link" data-go="/paid"><b>Already paid or shared an OTP?</b><span>Open the emergency steps</span></button>
+
+    <section class="card">
+      <h2 class="sec">See how it works on an example</h2>
+      <div class="samples" id="samples"></div>
+    </section>
+    <details class="card fine"><summary>How the verdict is made</summary>
+      <p class="note">PhishDesk looks at who sent the message, where its links go, what it asks for and how it pushes you. Each warning sign has a fixed weight. They add up to a score, and every sign shows the line it came from.</p>
+      <p class="note">No link is opened and nobody in the message is contacted.</p>
+    </details>
   `);
 
   const rawEl = document.getElementById("raw");
@@ -549,10 +559,20 @@ Subject: ...
 
   const fileEl = document.getElementById("file");
   const drop = document.getElementById("drop");
+  document.getElementById("fileBtn").addEventListener("click", () => fileEl.click());
   fileEl.addEventListener("change", () => { if (fileEl.files[0]) readFile(fileEl.files[0], rawEl); });
   ["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("drag"); }));
   ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("drag"); }));
-  drop.addEventListener("drop", (e) => { const f = e.dataTransfer.files[0]; if (f) readFile(f, rawEl); });
+  const take = (f) => (/^image\//.test(f.type) ? runPicture(f) : readFile(f, rawEl));
+  drop.addEventListener("drop", (e) => { const f = e.dataTransfer.files[0]; if (f) take(f); });
+  const pic = document.getElementById("pic");
+  document.getElementById("picBtn").addEventListener("click", () => pic.click());
+  pic.addEventListener("change", () => { if (pic.files[0]) runPicture(pic.files[0]); });
+  rawEl.addEventListener("paste", (e) => {
+    const img = [...(e.clipboardData?.files || [])].find((f) => /^image\//.test(f.type));
+    if (img) { e.preventDefault(); runPicture(img); }
+  });
+  state.draft = "";
 
   loadSamples();
 }
@@ -584,9 +604,49 @@ async function loadSamples() {
   }
 }
 
+/** A line worth showing as a title: words, not a phone number or a clock. */
+function firstWords(text) {
+  return (String(text || "").split("\n").find((l) => (l.match(/[\p{L}\p{M}]{2,}/gu) || []).length >= 3) || "").trim().slice(0, 80);
+}
+
+function keep(rep) {
+  // A pasted SMS has no subject, so its first line names it in History.
+  if (!rep.title && /^\((?:message|no subject)\)$/.test(rep.result.parsed?.subject || "")) rep.title = firstWords(rep.source) || "Pasted message";
+  delete rep.source;
+  historySave(rep);
+  state.land = true; // a fresh verdict is stamped; reopening an old one is not
+  state.report = rep;
+  sessionStorage.setItem("pfd:lastId", rep.id);
+}
+
+// A picture: read its QR code and words here, then judge them like any message.
+async function runPicture(file) {
+  paint("intake", `<div class="card"><div class="loader"><div class="spinner"></div><div class="l-step" id="picStep" role="status">Opening the picture…</div><div class="l-sub">The first time also downloads the text reader, about 9 MB. Your picture stays on this device.</div></div></div>`);
+  const step = (t) => { const el = document.getElementById("picStep"); if (el) el.textContent = t; };
+  let got;
+  try {
+    got = await readPicture(file, step);
+  } catch (e) {
+    go("/", true);
+    return toast(e.message);
+  }
+  if (!got.text && !got.qr.length) {
+    go("/", true);
+    return toast("No text or QR code found. Try a sharper or closer picture.");
+  }
+  const raw = `From: (screenshot)\nSubject: (screenshot)\n\n${got.text}`;
+  const result = analyzeLocal(raw, { qr: got.qr });
+  keep({
+    id: newLocalId(), createdAt: new Date().toISOString(), label: "picture", enriched: false, result,
+    title: firstWords(got.text) || result.qr[0]?.title || "Screenshot",
+    from: got.text ? "Screenshot" : "QR code", readText: got.text, textFailed: got.failed,
+  });
+  go("/verdict");
+}
+
 async function runAnalyze(raw) {
   raw = (raw || "").trim();
-  if (!raw) return toast("Paste an email first");
+  if (!raw) return toast("Paste a message first");
 
   // The button becomes the progress indicator, and the page shows the verdict
   // screen's own shape as a skeleton while the engine works.
@@ -597,17 +657,24 @@ async function runAnalyze(raw) {
 
   let rep;
   try {
-    const result = analyzeLocal(raw);
-    rep = { id: newLocalId(), createdAt: new Date().toISOString(), label: "local", enriched: false, result };
+    // Codes hidden in attached pictures. Most messages have none, and then this
+    // costs nothing.
+    let qr = [];
+    try {
+      const mail = parseEmail(raw);
+      const h = (n) => mail.helpers.first(n)?.value || "";
+      const images = extractImages({ "content-type": h("content-type"), "content-transfer-encoding": h("content-transfer-encoding") }, mail.rawBody);
+      if (images.length) qr = await qrInImages(images);
+    } catch { /* the words are still checked */ }
+    const result = analyzeLocal(raw, { qr });
+    rep = { id: newLocalId(), createdAt: new Date().toISOString(), label: "local", enriched: false, result, source: raw.slice(0, 2000) };
   } catch (e) {
     M.resetButtonProgress(btn);
     toast(e.message);
     return render();
   }
 
-  historySave(rep);
-  state.report = rep;
-  sessionStorage.setItem("pfd:lastId", rep.id);
+  keep(rep);
 
   // Done: the button draws its check while the real screen paints underneath
   // the skeleton, which crossfades out over 200ms.
@@ -621,11 +688,7 @@ async function runAnalyze(raw) {
 // results will land, and the analyze button still on screen as the progress.
 function paintSkeletonIntake() {
   paint("intake", `
-    <p class="eyebrow">Forensic intake</p>
-    <h1 class="title">Reading the message…</h1>
-    <div class="row" style="margin-bottom:16px">
-      <button class="btn primary grow" id="analyzeBtn">${I.search}<span>Analyze</span></button>
-    </div>
+    <div class="slip-go" style="padding:0 0 16px"><button class="btn primary" id="analyzeBtn">${I.search}<span>Check message</span></button></div>
     ${M.skeletonVerdictHtml()}
   `);
 }
@@ -679,8 +742,8 @@ function wireFindingSheets(res) {
 }
 
 function wireVerdictMotion(rep, res) {
-  M.rollNumber(document.querySelector('[data-roll="confidence"]'), lastNums.confidence ?? 0, res.confidence, { detents: [36, 61] });
-  M.rollNumber(document.querySelector('[data-roll="score"]'), lastNums.score ?? 0, res.score);
+  M.rollNumber(document.querySelector('[data-roll="confidence"]'), lastNums.confidence ?? 0, res.confidence);
+  M.rollNumber(document.querySelector('[data-roll="score"]'), lastNums.score ?? 0, res.score, { detents: [SUSPICIOUS_AT, PHISHING_AT] });
   lastNums.confidence = res.confidence;
   lastNums.score = res.score;
   M.tilt(document.querySelector(".hero-card"));
@@ -708,29 +771,83 @@ function wireVerdictMotion(rep, res) {
   wireFindingSheets(res);
 }
 
+function qrCard(res) {
+  if (!(res.qr || []).length) return "";
+  return res.qr.map((q) => `<div class="card qr-card">
+    <h2 class="sec">QR code</h2>
+    <p class="qr-title">${esc(q.title)}</p>
+    <p class="note">${esc(q.detail)}</p>
+    ${q.note ? `<p class="note">Note on the payment: “${esc(q.note)}”</p>` : ""}
+  </div>`).join("");
+}
+
+function readTextCard(rep) {
+  if (rep.textFailed) return `<div class="card"><h2 class="sec">Text not checked</h2><p class="note">Only the QR code was read, because the text reader could not load. Check your connection and try the picture again.</p></div>`;
+  if (!rep.readText) return "";
+  return `<div class="card">
+    <h2 class="sec">Text read from your picture</h2>
+    <pre class="read-text">${esc(rep.readText)}</pre>
+    <div class="row"><button class="btn" id="fixText">Fix the text and check again</button></div>
+  </div>`;
+}
+
+function familyCard(res) {
+  return `<div class="card">
+    <h2 class="sec">${res.verdict === "clean" && !upiOnly(res) ? "Share the verdict" : "Warn your family"}</h2>
+    <p class="note form-note">Makes a picture with the verdict and what to do. It contains nothing from the message itself.</p>
+    <div class="row">
+      <button class="btn primary grow" data-card="en">Share in English</button>
+      <button class="btn grow" data-card="hi" lang="hi">हिंदी में भेजें</button>
+    </div>
+  </div>`;
+}
+
+async function shareCard(res, lang) {
+  try {
+    const blob = await drawCard(res, lang);
+    const file = new File([blob], "phishdesk-warning.png", { type: "image/png" });
+    if (navigator.canShare?.({ files: [file] })) return await navigator.share({ files: [file] });
+    download(file.name, blob, "image/png");
+    toast("Picture saved");
+  } catch (e) {
+    if (e.name !== "AbortError") toast(e.message || "The card could not be shared.");
+  }
+}
+
+// ---------- I already paid ----------
+function renderPaid() {
+  const q = new URLSearchParams(location.search);
+  const draw = (which) => {
+    if (!state.report) { try { loadReport(sessionStorage.getItem("pfd:lastId")); } catch { /* none yet */ } }
+    // Only a message that looked wrong should fill in somebody's complaint.
+    const rep = state.report && state.report.result.verdict !== "clean" ? state.report : null;
+    paint("", paidHtml(esc, which, rep));
+    wirePaid(root, rep, { toast, onCase: draw });
+  };
+  draw(q.get("case") || "paid");
+}
+
 // ---------- Verdict ----------
 function renderVerdict() {
   const rep = state.report, res = rep.result;
   paint("verdict", `
-    <div class="card hero-card">${heroBlock(res)}</div>
-    ${yourCallCard(rep, res)}
+    ${heroBlock(res)}
+    ${qrCard(res)}
     ${scamCard(res)}
-    ${summaryCard(res)}
-    ${signalsCard(res)}
-    <div class="card">
-      <h2 class="sec" style="margin-bottom:12px">What this means</h2>
-      <div class="prose">${mdToHtml(res.explanation)}</div>
-    </div>
-    <div class="jump">
-      <button class="btn" data-go="/analysis">Headers &amp; auth</button>
-      <button class="btn" data-go="/links">Links &amp; files</button>
-    </div>
-    <div style="height:16px"></div>
+    ${res.verdict === "clean" && !upiOnly(res) ? "" : `<button class="paid-link" data-go="/paid"><b>Already paid or shared an OTP?</b><span>Open the emergency steps</span></button>`}
+    ${familyCard(res)}
+    ${readTextCard(rep)}
     ${evidenceCard(res)}
+    <details class="card fine"><summary>Full explanation</summary>
+      ${summaryCard(res)}
+      ${signalsCard(res)}
+      <div class="prose">${mdToHtml(res.explanation)}</div>
+    </details>
+    ${yourCallCard(rep, res)}
     ${exportCard(rep)}
     <div class="card">
-      <h2 class="sec" style="margin-bottom:6px">Share this report</h2>
-      <p class="note" style="margin-bottom:14px">Reports stay in this browser. The link opens this report on this device; it is not uploaded anywhere.</p>
+      <h2 class="sec">Link to this report</h2>
+      <p class="note" >Reports stay in this browser. The link opens this report on this device; it is not uploaded anywhere.</p>
       <div class="row">
         <button class="btn primary grow" id="shareBtn">${I.share}<span>Copy link</span></button>
         <a class="btn" id="openReport" href="${base(state.direction)}/r/${esc(rep.id)}" target="_blank" rel="noopener">Open report</a>
@@ -745,7 +862,10 @@ function renderVerdict() {
     } catch { try { await navigator.clipboard.writeText(url); toast("Link copied"); } catch { toast(url); } }
   });
 
+  root.querySelectorAll("[data-card]").forEach((b) => b.addEventListener("click", () => shareCard(res, b.dataset.card)));
+  document.getElementById("fixText")?.addEventListener("click", () => { state.draft = rep.readText; go("/"); });
   wireVerdictMotion(rep, res);
+  state.land = false;
 }
 
 // ---------- Headers ----------
@@ -759,12 +879,11 @@ function renderHeaders() {
     </div>`).join("");
 
   paint("headers", `
-    <p class="eyebrow">Parsed message</p>
-    <h1 class="title">Headers &amp; authentication</h1>
-    <p class="subtitle">Folded headers are unfolded and every value is tied to its raw line number. ${p.headerCount} headers parsed.</p>
+    <h1 class="title">Who really sent it</h1>
+    <p class="subtitle">Who the email says it is from, and what its headers show. ${p.headerCount} headers read.</p>
 
     <div class="card">
-      <h2 class="sec" style="margin-bottom:14px">Authentication</h2>
+      <h2 class="sec">Authentication</h2>
       ${authHtml(p.auth, res.authSummary)}
       ${p.authHeaders.length ? `<div class="subnote">Source · Authentication-Results, line ${p.authHeaders[0].line}</div><code class="cite-code" style="margin-top:8px">${esc(p.authHeaders[0].text)}</code>` : `<p class="subnote">No Authentication-Results header present, so SPF/DKIM/DMARC could not be read from the message.</p>`}
     </div>
@@ -788,7 +907,7 @@ function renderHeaders() {
     </div>
 
     <div class="card">
-      <h2 class="sec" style="margin-bottom:12px">All headers</h2>
+      <h2 class="sec">All headers</h2>
       <div class="rawblock">${res.headers.map((h) => `<span class="ln">${String(h.line).padStart(2, " ")}</span>  ${esc(h.name)}: ${esc(h.value).slice(0, 280)}`).join("\n")}</div>
     </div>
   `);
@@ -798,39 +917,41 @@ function renderHeaders() {
 function renderLinks() {
   const res = state.report.result, links = res.links, atts = res.attachments;
   paint("links", `
-    <p class="eyebrow">Extracted artifacts</p>
-    <h1 class="title">Links &amp; attachments</h1>
-    <p class="subtitle">Each URL is classified for structural risk; those that resolve are followed through their redirects and aged by registration date.</p>
+    <h1 class="title">Links and files</h1>
+    <p class="subtitle">Where each link really goes. None of them has been opened.</p>
 
     <div class="card">
       <div class="sec-row"><h2 class="sec">Links</h2><span class="sec-count">${links.length}</span></div>
-      ${links.length ? `<div class="list">${links.map(linkItemHtml).join("")}</div>` : emptyHtml("No URLs found in this message.")}
+      ${links.length ? `<div class="list">${links.map(linkItemHtml).join("")}</div>` : emptyHtml("No links in this message.")}
     </div>
     <div class="card">
       <div class="sec-row"><h2 class="sec">Attachments</h2><span class="sec-count">${atts.length}</span></div>
-      ${atts.length ? `<div class="list">${atts.map(attachmentItemHtml).join("")}</div>` : emptyHtml("No attachments declared in this message.")}
+      ${atts.length ? `<div class="list">${atts.map(attachmentItemHtml).join("")}</div>` : emptyHtml("No files attached to this message.")}
     </div>
   `);
 }
 
 // ---------- History ----------
 async function renderHistory() {
-  paint("history", `<p class="eyebrow">Saved analyses</p><h1 class="title">History</h1><div class="card"><p class="tiny">Loading…</p></div>`);
+  paint("history", `<h1 class="title">History</h1><div class="card"><p class="tiny">Loading…</p></div>`);
   const hist = historyList();
-  const rows = hist.map((h) => `
+  const rows = hist.map((rep) => {
+    const res = rep.result || {};
+    return { id: rep.id, createdAt: rep.createdAt, label: res.verdict ? verdictLabel(res.verdict, res) : "", verdict: res.verdict && upiOnly(res) ? "suspicious" : res.verdict || "suspicious", confidence: res.confidence ?? 0,
+      subject: rep.title || res.parsed?.subject || "(no subject)", from: res.parsed?.from?.address || rep.from || "Pasted message" };
+  }).map((h) => `
     <button class="hist-item" data-hid="${esc(h.id)}">
       <span class="hist-dot ${h.verdict}"></span>
       <span class="hist-body"><span class="hist-subj">${esc(h.subject)}</span><span class="hist-meta">${esc(h.from)} · ${fmtDate(h.createdAt)}</span></span>
-      <span class="hist-verdict">${esc(h.verdict)} · ${h.confidence}%</span>
+      <span class="hist-verdict">${esc(h.label)}</span>
     </button>`).join("");
   paint("history", `
-    <p class="eyebrow">Saved analyses</p>
     <h1 class="title">History</h1>
-    <p class="subtitle">${hist.length} past ${hist.length === 1 ? "analysis" : "analyses"}, kept in this browser only. Open any to revisit its report.</p>
-    ${hist.length ? `<div class="card"><div class="hist">${rows}</div></div>` : emptyHtml("No analyses yet. Run one from the Intake screen.")}
+    <p class="subtitle">${hist.length} checked ${hist.length === 1 ? "message" : "messages"}, kept in this browser only.</p>
+    ${hist.length ? `<div class="card"><div class="hist">${rows}</div></div>` : emptyHtml("Nothing here yet. Messages you check will be listed here.")}
     ${hist.length ? `<div class="card">
       <div class="sec-row"><h2 class="sec">Clear history</h2><span class="sec-count">${hist.length} saved</span></div>
-      <p class="note" style="margin:0 0 14px">Hold the button for a full second. Releasing early cancels, so a stray tap cannot wipe your saved analyses.</p>
+      <p class="note" style="margin:0 0 14px">Hold the button for a full second. Releasing early cancels, so a stray tap cannot delete anything.</p>
       <button class="btn hold-btn" id="clearHistory"><span>Hold to clear</span></button>
     </div>` : ""}
   `);
@@ -841,9 +962,9 @@ async function renderHistory() {
     const res = rec.result || {};
     M.openSheet({
       fromEl: el,
-      titleHtml: esc(rec.subject || res.parsed?.subject || "Saved analysis"),
-      html: `<div class="sheet-meta">${esc(rec.verdict || res.verdict || "")} · ${rec.confidence ?? res.confidence ?? ""}% · ${esc(fmtDate(rec.createdAt))}</div>
-        <p class="sheet-detail">${esc(rec.from || res.parsed?.from?.address || "sender not recorded")}</p>
+      titleHtml: esc(rec.title || res.parsed?.subject || "Saved analysis"),
+      html: `<div class="sheet-meta">${esc(res.verdict || "")} · ${res.confidence ?? ""}% · ${esc(fmtDate(rec.createdAt))}</div>
+        <p class="sheet-detail">${esc(res.parsed?.from?.address || rec.from || "Pasted message")}</p>
         <div class="row"><button class="btn primary grow" id="openHistReport"><span>Open the full report</span></button></div>`,
       onMount: (sheet) => {
         sheet.querySelector("#openHistReport").addEventListener("click", () => {
@@ -865,14 +986,29 @@ async function renderHistory() {
 }
 
 // ---------- Shared-from-another-app (Web Share Target) ----------
-// Android sends the share here as ?title=&text=&url=. There are no headers to
-// read, so this goes through the same quick analysis the extension uses.
-async function renderShared() {
+// Android posts the share to /share. The service worker parks it on this device
+// and the page reads it once. Older installs still send it in the address.
+async function takeShared() {
   const q = new URLSearchParams(location.search);
-  const title = (q.get("title") || "").trim();
-  const text = (q.get("text") || "").trim();
-  const url = (q.get("url") || "").trim();
-  const content = [text, url].filter(Boolean).join("\n").trim();
+  const words = { title: q.get("title") || "", text: q.get("text") || "", url: q.get("url") || "" };
+  try {
+    const cache = await caches.open("pfd-shared");
+    const w = await cache.match("/shared/words");
+    const img = await cache.match("/shared/image");
+    if (w) Object.assign(words, await w.json());
+    const image = img ? await img.blob() : null;
+    await caches.delete("pfd-shared");
+    return { ...words, image };
+  } catch {
+    return { ...words, image: null };
+  }
+}
+
+async function renderShared() {
+  const { title: t0, text: x0, url: u0, image } = await takeShared();
+  if (image) return runPicture(image);
+  const title = t0.trim();
+  const content = [x0.trim(), u0.trim()].filter(Boolean).join("\n");
 
   if (!content && !title) {
     toast("Nothing was shared");
@@ -885,9 +1021,7 @@ async function renderShared() {
     const raw = `From: (shared message)\nSubject: ${title || "(no subject)"}\n\n${content}`;
     const result = analyzeLocal(raw);
     const rep = { id: newLocalId(), createdAt: new Date().toISOString(), label: "share", enriched: false, result };
-    historySave(rep);
-    state.report = rep;
-    sessionStorage.setItem("pfd:lastId", rep.id);
+    keep(rep);
     history.replaceState({}, "", "/verdict");
     return render();
   } catch (e) {
@@ -908,20 +1042,20 @@ async function renderReport(id) {
   document.title = `${verdictLabel(res.verdict, res)} · ${res.confidence}% — Forensic report`;
   paint("", `
     <div class="ribbon"><span class="r-dot"></span> Shared report · read-only · ${esc(fmtDate(rep.createdAt))}</div>
-    <div class="card">${heroBlock(res)}</div>
+    ${heroBlock(res)}
     ${scamCard(res)}
     <div class="card">
       <h2 class="sec" style="margin-bottom:8px">Sender</h2>
       <div class="dl">${dlRow("From", p.from)}${dlRow("Reply-To", p.replyTo)}${dlRow("Return-Path", p.returnPath)}
         <div class="dl-row"><div class="dl-k">Subject</div><div class="dl-v">${esc(p.subject || "—")}</div></div></div>
     </div>
-    <div class="card"><h2 class="sec" style="margin-bottom:14px">Authentication</h2>${authHtml(p.auth, res.authSummary)}</div>
+    <div class="card"><h2 class="sec">Authentication</h2>${authHtml(p.auth, res.authSummary)}</div>
     ${summaryCard(res)}
-    <div class="card"><h2 class="sec" style="margin-bottom:12px">What this means</h2><div class="prose">${mdToHtml(res.explanation)}</div></div>
+    <div class="card"><h2 class="sec">What this means</h2><div class="prose">${mdToHtml(res.explanation)}</div></div>
     ${evidenceCard(res)}
     ${res.links.length ? `<div class="card"><div class="sec-row"><h2 class="sec">Links</h2><span class="sec-count">${res.links.length}</span></div><div class="list">${res.links.map(linkItemHtml).join("")}</div></div>` : ""}
     ${res.attachments.length ? `<div class="card"><div class="sec-row"><h2 class="sec">Attachments</h2><span class="sec-count">${res.attachments.length}</span></div><div class="list">${res.attachments.map(attachmentItemHtml).join("")}</div></div>` : ""}
-    <div class="footer">Generated by Phishing Forensics Desk · <a data-go="/">Analyze your own email</a></div>
+    <div class="footer"><a href="/" data-go="/">Check your own message</a></div>
   `, { showNav: false });
 }
 

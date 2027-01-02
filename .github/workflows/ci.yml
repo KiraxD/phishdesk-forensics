@@ -22,6 +22,12 @@ jobs:
         run: node --test test/*.test.mjs
       - name: Corpus accuracy
         run: node test/run-corpus.mjs --fail-under 0.98
+      - name: Signal reference matches the code
+        run: node scripts/update-signals-doc.mjs --check
+      - name: Bundled engines match core/
+        run: |
+          npm run build:core && npm run build:ext
+          git diff --exit-code android/app/src/main/assets/core.js extension/vendor/core.mjs
       - name: Build the hosted bundle
         run: npm run build:web
       - name: Boot the server and check the API

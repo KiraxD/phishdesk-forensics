@@ -1,6 +1,6 @@
-# PhishDesk
+<img src="brand/logo.png" alt="PhishDesk" width="245">
 
-**Explainable scam and phishing forensics, running on your own device.**
+**Is this message a scam? Find out without sending it to anyone.**
 
 Paste a suspect message and PhishDesk tells you what kind of attack it is — fake
 internship, UPI/KYC refund scam, courier fee, sextortion, phishing for
@@ -13,10 +13,11 @@ and runs there; in the browser extension it runs in the extension's worker; in
 the Android app it runs on the phone. **Message content is never uploaded.**
 There is one engine in `core/`, and every surface runs that same code.
 
-**v1.2** broadens the signal set to 95 weighted signals across authentication,
-identity, transport, links, attachments, what the message asks for, encoding,
-formatting, a bundled indicator list and per-device sender history — see
-[`docs/SIGNALS.md`](docs/SIGNALS.md).
+**v1.3** reads real mail properly (folded headers, base64 and quoted-printable
+parts), checks screenshots and QR codes, understands Hindi and Hinglish scam
+wording, and adds an "I already paid" page. Every signal and weight is in
+[`docs/SIGNALS.md`](docs/SIGNALS.md); results on real mail are in
+[`docs/ACCURACY.md`](docs/ACCURACY.md).
 
 **Deploy target: Vercel, from this repo's `main` branch.** The configuration is
 in `vercel.json`, so importing the repository is the whole setup (see *Deploy*).
@@ -25,7 +26,7 @@ request the page makes is for its own files.
 
 ```
 $ curl -s https://<your-deployment>/api/health
-{"ok":true,"time":"2027-01-02T00:20:11.402Z","version":"1.2.0"}
+{"ok":true,"time":"2027-01-02T00:20:11.402Z","version":"1.3.0"}
 ```
 
 ---
@@ -43,8 +44,11 @@ $ curl -s https://<your-deployment>/api/health
 | **Encoding and characters** | Mixed Latin/Cyrillic or Greek words, unusual charsets, base64-only bodies, numeric-entity floods, letters spaced out to break matching, and a brand written with lookalike characters. |
 | **Formatting tells** | Generic greetings, all-caps subjects and bodies, exclamation runs. |
 | **Reputation** | A bundled indicator list (domains, IPs, wallets, UPI IDs, senders, subject lines, URL path fragments) with a documented format you can extend with your own feed. |
-| **Sender history** | Held on the device, never uploaded: first contact, a known sender switching domain, a sudden change of tone, a first money request, a link to a domain that sender has never used. |
-| **Scam patterns** | Nine categories: fake job/internship, lottery/prize, investment and crypto, courier/delivery, bank-KYC-UPI refund, tech support, account suspension, extortion/sextortion, fake government or tax notice. The India-relevant ones (UPI/KYC, fake internships, courier/OTP) carry more weight. Each hit quotes the line that matched. |
+| **Sender history** | Held on the device, never uploaded: first contact, a known sender's name on a new address, a sudden change of tone, a first money request, a link to a domain that sender has never used. |
+| **Scam patterns** | Sixteen categories: fake job/internship, lottery/prize, investment and crypto, courier/delivery, bank-KYC-UPI refund, tech support, account suspension, extortion/sextortion, fake government or tax notice, digital arrest, electricity disconnection, fake app (APK), fake family emergency, casino, dating, fake loan. The India-relevant ones (UPI/KYC, fake internships, courier/OTP) carry more weight. Each hit quotes the line that matched. |
+| **Screenshots and QR codes** | Pick, paste or share a picture. The text (English and Hindi) and any QR code are read on the device. A UPI code is spelled out: who is paid, how much, and that scanning sends money. The first use downloads a reader of about 9 MB, which then works offline. |
+| **I already paid** | Ordered emergency steps for India (1930, the bank, cybercrime.gov.in) and a complaint draft filled in from the report. Nothing typed there is saved. |
+| **Family share card** | A picture with the verdict and what to do, in English or Hindi, with nothing from the message in it. |
 | **Export** | Indicators as **CSV** (ticket) or **JSON** (SIEM): domains, defanged URLs, addresses, hop IPs, attachments, Message-ID. |
 | **Browser extension** | Chrome MV3 extension that reads the message open in Gmail or Outlook web and puts the verdict banner above it, computed inside the extension — see [`extension/README.md`](extension/README.md). |
 | **Android app** | Sideloaded Kotlin app: checks notifications from WhatsApp, SMS and mail apps and incoming SMS on the device, and raises its own alert. No internet permission at all — see [`android/README.md`](android/README.md). |
@@ -70,7 +74,7 @@ these recordings.
 
 ## How the verdict is produced
 
-`lib/analyzer.js` holds a single `WEIGHTS` table; every finding is a named piece
+`core/analyzer.js` holds a single `WEIGHTS` table; every finding is a named piece
 of evidence with a fixed weight and the score is their sum. Two rules keep the
 false-positive rate low:
 
@@ -122,16 +126,8 @@ who wants to run their own instance, but the app no longer calls it.
 
 ```
 $ npm run check
-# tests 56   # pass 56   # fail 0
-
-$ npm run corpus
-corpus            62 messages (38 malicious, 24 legitimate, 10 of the malicious ones labelled with a scam category)
-exact verdict     62/62  100.0%
-phishing recall   38/38  100.0%   (missed: 0)
-false positives   0/24  0.0%   (legitimate mail flagged suspicious or phishing)
-specificity       100.0%
-precision         100.0%
-scam category     10/10  100.0%
+# tests 74   # pass 74   # fail 0
+exact verdict     62/62  100.0%   (our own samples)
 ```
 
 The eight legitimate samples added in v1.2 are there to be *hard*: a bank writing
@@ -141,7 +137,10 @@ carries account details, internal mail relayed through a datacenter, a real
 DocuSign share, and marketing that shouts in capitals. Each one is a rule that
 would be easy to get wrong, and each is pinned by a test.
 
-**Read that number honestly.** The corpus in `corpus/` was written by the same
+**Read that number honestly.** On real mail it does not reach
+100%: on messages kept aside for measuring, v1.3.0 flags 77.4% of phishing and scam mail,
+0.6% of ordinary genuine mail and 16.3% of old newsletters. The method, its limits and the
+misses are in [`docs/ACCURACY.md`](docs/ACCURACY.md). The corpus in `corpus/` was written by the same
 person who wrote the rules, so 100% is a *regression baseline*, not an estimate
 of real-world accuracy. It proves the rules do what they claim on realistic
 messages and that a change which breaks a case will fail CI. It does not prove
@@ -198,7 +197,7 @@ PhishDesk is a PWA, so there is no store and no fee:
 - **iPhone (Safari):** open the live URL, Share → **Add to Home Screen**.
 
 It then opens full screen, keeps its shell offline, and the analysis runs on the
-server.
+phone.
 
 ### Share a message to it (Android)
 
@@ -216,13 +215,10 @@ support, so PhishDesk cannot appear in the iOS share sheet. On iPhone the app
 installs and works, and you paste the message into it. That is a platform limit,
 not something this project can fix without a native app.
 
-**What no browser app can do, on either platform.** An app cannot read another
-app's notifications, SMS or WhatsApp messages on its own. Android only allows
-that through a native app holding notification-access permission, which the user
-must grant explicitly; iOS does not allow it at all. So there is no silent
-background scanning here, and the README will not pretend otherwise. A native
-Android app with notification access is a separate decision with real privacy
-trade-offs, and it is not built.
+**What a browser app cannot do.** It cannot read another app's notifications, SMS or
+WhatsApp messages on its own. On Android that takes a native app with permissions the
+user grants by hand, which is what [`android/`](android/README.md) is for. iOS does not
+allow it at all.
 
 ## Configuration
 
@@ -241,6 +237,8 @@ an invalid value stops the process with the variable named.
 | `MAX_EMAIL_BYTES` | `2000000` | Largest accepted message. |
 | `MAX_JSON_BYTES` | `4194304` | Largest accepted request body. |
 | `PUBLIC_BASE_URL` | derived from the request | Origin used in links handed to the extension. |
+| `PHISHDESK_API_TOKEN` | unset | Needed to store, list, read or delete reports and to follow links, sent as `Authorization: Bearer …`. Without it the API analyses and keeps nothing. |
+| `TRUST_PROXY` | `1` on Vercel, else `0` | How many proxies may name the client address used for rate limiting. |
 | `PHISHDESK_LLM_KEY` | unset | Enables the optional model-written summary. |
 | `PHISHDESK_LLM_BASE` | `https://api.openai.com/v1` | OpenAI-compatible endpoint. |
 | `PHISHDESK_LLM_MODEL` | `gpt-4o-mini` | Model name for that endpoint. |
@@ -250,14 +248,13 @@ ignored by git.
 
 ## Deploy
 
-The repository is the source of truth: a push to `main` deploys production.
+The repository is the source of truth for production.
 
 ### Vercel
 
 `vercel.json` describes everything, so importing the repo is the whole setup.
-The GitHub connection on the Vercel account is not linked yet, so the first
-import is a manual step in the dashboard (Add New → Project → Import the
-repository); after that every push to `main` deploys production.
+The GitHub connection on the Vercel account is not linked yet, so pushes do not deploy by themselves yet. Import the
+repository once in the dashboard (Add New → Project) to turn that on.
 
 | Piece | How |
 | --- | --- |
@@ -277,7 +274,7 @@ npm run build:web      # dist/
 npm start              # or: npx vercel deploy --prod
 ```
 
-### Deployment status (2 January 2027)
+### Deployment status (2 January 2027, v1.2.0)
 
 **Live:** https://phishdesk-forensics-kiraxds-projects.vercel.app — production on
 the Vercel account, serving this repository's `main`. Verified against the live
@@ -322,6 +319,7 @@ All responses are JSON. Errors are always
 | `GET` | `/api/sample/:key` | One sample's raw message. |
 | `POST` | `/api/analyze` | `{ raw, label?, enrich? }` or a raw text body. Full report. |
 | `POST` | `/api/quick` | What the extension calls: `{ from, subject, text, html }`. Compact verdict, reasons, scam category, auth rows, report link. CORS open on this path only. |
+| | | *The rows below need `PHISHDESK_API_TOKEN`.* |
 | `GET` | `/api/report/:id` | One report. |
 | `GET` | `/api/report/:id/iocs` | Indicator bundle. |
 | `GET` | `/api/report/:id/export.csv` / `.json` | The same bundle as a download. |
@@ -335,6 +333,12 @@ server.js                 Express app: middleware, API routes, static SPA, boot
 lib/config.js             environment parsing and validation (the only process.env reader)
 lib/http.js               request ids, JSON logging, security headers, rate limit, error handler
 lib/validate.js           input validators used by every endpoint
+core/mime.js              MIME parts, base64 and quoted-printable, HTML to words
+core/disguise.js          invisible characters, lookalike and styled letters
+core/advice.js            drops "never share your OTP" sentences before looking for asks
+core/qr.js                says what a QR code would do
+core/complaint.js         the complaint draft
+public/features.js        screenshots, QR reading, emergency page, share card
 core/parser.js            raw-email parser (folding, Received, auth-results, addresses)
 core/brands.js            brands with every domain they send from, and free-mail providers
 core/netrep.js            hosting/residential ranges, high-abuse TLDs, domain shape
@@ -342,16 +346,16 @@ core/transport.js         Received chain: hops, timing, internal relays, entry I
 core/content.js           body signals: forms, wallets, UPI, QR, callbacks, encoding, formatting
 core/knownbad.js          bundled indicator list and matcher (extendable)
 core/history.js           sender history held on the device, as a pure function
-lib/auth.js               SPF/DKIM/DMARC rows with one-line explanations
-lib/analyzer.js           weighted-evidence engine, verdict, explanation
-lib/scams.js              scam categories, matched lines, safe next step
-lib/summary.js            the three-line verdict (evidence narrator + optional model)
-lib/links.js              URL extraction, host classification, text/destination mismatch
-lib/homoglyph.js          punycode decoder and homoglyph folding, no dependencies
-lib/defang.js             defang / refang URLs and hosts
-lib/attachments.js        attachment extraction and risky-type flags
+core/auth.js              SPF/DKIM/DMARC rows with one-line explanations
+core/analyzer.js          weighted-evidence engine, verdict, explanation
+core/scams.js             scam categories, matched lines, safe next step
+core/summary.js           the three-line verdict (evidence narrator + optional model)
+core/links.js             URL extraction, host classification, text/destination mismatch
+core/homoglyph.js         punycode decoder and homoglyph folding, no dependencies
+core/defang.js            defang / refang URLs and hosts
+core/attachments.js       attachment extraction and risky-type flags
 lib/enrich.js             redirect following and RDAP age (SSRF guards, short timeouts)
-lib/ioc.js                indicator extraction, CSV and JSON bundles
+core/ioc.js               indicator extraction, CSV and JSON bundles
 lib/store.js              JSON report store (atomic writes)
 lib/samples.js            three built-in .example samples
 public/                   SPA: index.html, app.js, style.css, PWA manifest, service worker, icons

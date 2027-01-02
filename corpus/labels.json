@@ -248,8 +248,8 @@
     },
     {
       "file": "phishing/22-received-chain-anomalies.eml",
-      "expected": "phishing",
-      "note": "new signal: should be caught"
+      "expected": "suspicious",
+      "note": "only the relay path is odd; real forwarded mail looks like this too, so it must not reach phishing on its own"
     },
     {
       "file": "phishing/23-mixed-script-brand.eml",

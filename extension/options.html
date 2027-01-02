@@ -4,55 +4,35 @@
 <meta charset="UTF-8" />
 <title>PhishDesk extension settings</title>
 <style>
-  :root { color-scheme: light dark; }
-  body {
-    margin: 0; padding: 28px 22px;
-    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    background: #121214; color: #ededee;
-  }
+  :root { color-scheme: light dark; --page: #dfe9f3; --ink: #1b1440; --ink-2: #4b4670; --line: #b3c3d6; --violet: #4527b0; --on: #fff; --ok: #0b6547; --err: #b0182c; }
+  @media (prefers-color-scheme: dark) { :root { --page: #191334; --ink: #f1eefc; --ink-2: #c3bce2; --line: #463b75; --violet: #b3a1ff; --on: #191334; --ok: #6fdcae; --err: #ff8f94; } }
+  body { margin: 0; padding: 40px 22px; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--page); color: var(--ink); }
   main { max-width: 560px; margin: 0 auto; }
-  h1 { font-size: 19px; margin: 0 0 4px; letter-spacing: -0.01em; }
-  p.lead { color: #a9aab2; margin: 0 0 22px; }
-  label { display: block; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; color: #a9aab2; margin-bottom: 6px; }
-  input[type="url"] {
-    width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 10px;
-    border: 1px solid rgba(255,255,255,0.14); background: #151518; color: #ededee; font: inherit;
-  }
-  .row { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
-  button {
-    font: inherit; padding: 9px 15px; border-radius: 999px; cursor: pointer;
-    border: 1px solid rgba(255,255,255,0.16); background: transparent; color: #ededee;
-  }
-  button.primary { background: #ededee; color: #16161a; border-color: #ededee; font-weight: 500; }
-  .status { margin-top: 16px; font-size: 13px; color: #a9aab2; min-height: 20px; }
-  .status.ok { color: #63bd90; }
-  .status.err { color: #df8079; }
-  .note { margin-top: 26px; padding-top: 18px; border-top: 1px solid rgba(255,255,255,0.1); color: #a9aab2; font-size: 13px; }
-  .note b { color: #ededee; font-weight: 500; }
-  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+  .logo { display: flex; align-items: center; gap: 10px; font-size: 24px; font-weight: 700; }
+  .logo svg { height: 34px; color: var(--violet); }
+  h1 { font-size: 34px; line-height: 1.1; margin: 28px 0 10px; }
+  p { margin: 0 0 14px; color: var(--ink-2); }
+  h2 { font-size: 18px; margin: 30px 0 4px; padding-top: 20px; border-top: 1.5px solid var(--line); }
+  button { font: inherit; font-weight: 600; min-height: 48px; padding: 10px 20px; border: 0; border-radius: 10px; background: var(--violet); color: var(--on); cursor: pointer; }
+  button:focus-visible { outline: 3px solid var(--violet); outline-offset: 3px; }
+  .status { margin-top: 14px; min-height: 24px; }
+  .status.ok { color: var(--ok); }
+  .status.err { color: var(--err); }
 </style>
 </head>
 <body>
 <main>
-  <h1>PhishDesk extension</h1>
-  <p class="lead">The verdict banner is computed inside the extension. There is no endpoint to configure and nothing is uploaded.</p>
+  <div class="logo"><svg viewBox="4 4 50 56" aria-hidden="true"><path d="M28 47V10.5H37.5A11.9 11.9 0 0 1 37.5 34.3H28M28 46.5V47A8 8 0 0 1 12 47" fill="none" stroke="currentColor" stroke-width="8" stroke-linejoin="round"/><path d="M8 47.4V34.5L21.5 44.4L16 44.8V47.4Z" fill="currentColor"/></svg><span>PhishDesk</span></div>
+  <h1>Your mail is checked inside this browser</h1>
+  <p>Open a message in Gmail or Outlook and the verdict appears above it. There is nothing to set up, and nothing is uploaded.</p>
+  <button id="test">Test it with a sample scam</button>
+  <div id="status" class="status" role="status"></div>
 
-  <div class="row">
-    <button id="test" class="primary">Run a self-test</button>
-  </div>
-  <div id="status" class="status"></div>
-
-  <p class="note">
-    <b>What it reads.</b> On Gmail and Outlook web, the content script reads the open message:
-    sender, subject, reply-to, the body text and the links in it. It passes that to this extension's
-    service worker, which runs the PhishDesk engine locally and returns a verdict. No message content
-    is sent to any server, and the extension has no permission for any other site.
-  </p>
-  <p class="note">
-    <b>What it does not do.</b> It does not read other tabs, your mailbox list, your contacts or
-    anything you do not open. It does not scan in the background.
-  </p>
-</main></main>
+  <h2>What it reads</h2>
+  <p>The sender, subject, text and links of the message you have open.</p>
+  <h2>What it never touches</h2>
+  <p>Your mailbox list, contacts, other tabs, or any message you have not opened.</p>
+</main>
 <script type="module" src="options.js"></script>
 </body>
 </html>

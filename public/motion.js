@@ -272,7 +272,7 @@ export function startButtonProgress(btn) {
   const label = btn.querySelector("span");
   if (label) {
     if (!label.dataset.label) label.dataset.label = label.textContent;
-    label.textContent = "Analysing";
+    label.textContent = "Checking";
   }
   const icon = btn.querySelector(":scope > svg");
   if (icon) icon.classList.add("btn-icon-out");
@@ -290,7 +290,7 @@ export function finishButtonProgress(btn) {
   btn.classList.add("done");
   btn.removeAttribute("aria-busy");
   const label = btn.querySelector("span");
-  if (label && label.dataset.label) label.textContent = "Analysed";
+  if (label && label.dataset.label) label.textContent = "Checked";
   const arc = btn.querySelector(".btn-arc");
   if (arc) arc.remove();
   if (!btn.querySelector(".btn-check")) {
@@ -320,11 +320,11 @@ export function skeletonVerdictHtml() {
       <div class="sk-lines">${bar("62%")}${bar("92%", 10)}${bar("48%", 10)}</div>
     </div>`;
   return `
-    <div class="card sk">
+    <div class="hero-card sk">
       <div class="sk-hero">
-        ${bar("34%", 62)}
-        ${bar("22%", 10)}
-        ${bar("46%", 16)}
+        ${bar("72%", 66)}
+        ${bar("58%", 20)}
+        ${bar("94%", 14)}
         <div class="sk-scale">${bar("100%", 5)}</div>
         <div class="sk-scale-labels">${bar("14%", 9)}${bar("16%", 9)}${bar("14%", 9)}</div>
       </div>

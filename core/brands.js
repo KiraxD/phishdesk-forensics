@@ -24,13 +24,13 @@
 export const BRANDS = [
   // global tech and consumer
   { brand: "paypal", name: "PayPal", domains: ["paypal.com", "paypal.me"], kind: "wallet" },
-  { brand: "microsoft", name: "Microsoft", domains: ["microsoft.com", "microsoftonline.com", "office.com", "office365.com", "live.com", "outlook.com"], kind: "tech" },
+  { brand: "microsoft", name: "Microsoft", domains: ["microsoft.com", "microsoftonline.com", "office.com", "office365.com", "live.com", "outlook.com", "microsoft365.com", "sharepoint.com", "cloud.microsoft", "windows.com", "aka.ms"], kind: "tech" },
   { brand: "office365", name: "Microsoft 365", domains: ["office.com", "office365.com", "microsoft.com"], aliases: ["office"], kind: "tech" },
   { brand: "outlook", name: "Outlook", domains: ["outlook.com", "office.com", "microsoft.com"], kind: "tech" },
   { brand: "apple", name: "Apple", domains: ["apple.com", "icloud.com"], kind: "tech" },
   { brand: "icloud", name: "iCloud", domains: ["icloud.com", "apple.com"], kind: "tech" },
-  { brand: "amazon", name: "Amazon", domains: ["amazon.com", "amazon.in", "amazon.co.uk", "amazonaws.com"], kind: "retail" },
-  { brand: "google", name: "Google", domains: ["google.com", "google.co.in", "accounts.google.com", "googlemail.com"], kind: "tech" },
+  { brand: "amazon", name: "Amazon", domains: ["amazon.com", "amazon.in", "amazon.co.uk", "amazonaws.com", "amazon.jobs", "amazonpay.in", "amzn.to", "amzn.in"], kind: "retail" },
+  { brand: "google", name: "Google", domains: ["google.com", "google.co.in", "accounts.google.com", "googlemail.com", "gmail.com", "google.co.uk", "googleapis.com", "forms.gle", "goo.gl", "youtube.com", "withgoogle.com"], kind: "tech" },
   { brand: "netflix", name: "Netflix", domains: ["netflix.com"], kind: "tech" },
   { brand: "facebook", name: "Facebook", domains: ["facebook.com", "fb.com", "meta.com"], kind: "tech" },
   { brand: "instagram", name: "Instagram", domains: ["instagram.com", "facebook.com", "meta.com"], kind: "tech" },
@@ -51,7 +51,28 @@ export const BRANDS = [
   { brand: "binance", name: "Binance", domains: ["binance.com"], kind: "crypto" },
   { brand: "metamask", name: "MetaMask", domains: ["metamask.io"], kind: "crypto" },
 
+  { brand: "ledger", name: "Ledger", domains: ["ledger.com"], kind: "crypto" },
+  { brand: "trustwallet", name: "Trust Wallet", domains: ["trustwallet.com"], kind: "crypto" },
+  { brand: "trezor", name: "Trezor", domains: ["trezor.io"], kind: "crypto" },
+  { brand: "kraken", name: "Kraken", domains: ["kraken.com"], kind: "crypto" },
+  { brand: "pancakeswap", name: "PancakeSwap", domains: ["pancakeswap.finance"], kind: "crypto" },
+  { brand: "electrum", name: "Electrum", domains: ["electrum.org"], kind: "crypto" },
+  { brand: "mcafee", name: "McAfee", domains: ["mcafee.com"], kind: "tech" },
+  { brand: "norton", name: "Norton", domains: ["norton.com", "nortonlifelock.com"], kind: "tech" },
+  { brand: "protonmail", name: "Proton Mail", domains: ["proton.me", "protonmail.com"], kind: "tech" },
+  { brand: "turbotax", name: "TurboTax", domains: ["intuit.com", "turbotax.com"], aliases: ["intuit"], kind: "tech" },
+  { brand: "ikea", name: "IKEA", domains: ["ikea.com", "ikea.in"], kind: "retail" },
+  { brand: "shein", name: "SHEIN", domains: ["shein.com", "shein.in"], kind: "retail" },
+  { brand: "lidl", name: "Lidl", domains: ["lidl.com", "lidl.de"], kind: "retail" },
+  { brand: "costco", name: "Costco", domains: ["costco.com"], kind: "retail" },
+  { brand: "walmart", name: "Walmart", domains: ["walmart.com"], kind: "retail" },
+  { brand: "cocacola", name: "Coca-Cola", domains: ["coca-cola.com", "coca-colacompany.com"], aliases: ["coca-cola"], kind: "retail" },
+  { brand: "louisvuitton", name: "Louis Vuitton", domains: ["louisvuitton.com"], kind: "retail" },
+  { brand: "tatamotors", name: "Tata Motors", domains: ["tatamotors.com"], kind: "retail" },
+  { brand: "jiomart", name: "JioMart", domains: ["jiomart.com"], kind: "retail" },
+
   // US banking and payments
+  { brand: "schwab", name: "Charles Schwab", domains: ["schwab.com"], kind: "bank" },
   { brand: "chase", name: "Chase", domains: ["chase.com"], kind: "bank" },
   { brand: "wellsfargo", name: "Wells Fargo", domains: ["wellsfargo.com"], kind: "bank" },
   { brand: "bankofamerica", name: "Bank of America", domains: ["bankofamerica.com"], aliases: ["bofa"], kind: "bank" },
@@ -173,12 +194,22 @@ export function brandTokens(b) {
   return [b.brand, ...(b.aliases || [])].filter(Boolean);
 }
 
+/**
+ * Is this host under .bank.in? RBI told every bank to move there by 31 October
+ * 2025, and only regulated banks can register a name in it, so the ending itself
+ * is evidence of a real bank. https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=12837
+ */
+export function isBankIn(host) {
+  return /^(?:[a-z0-9-]+\.)+bank\.in$/.test(String(host || "").toLowerCase().replace(/\.$/, ""));
+}
+
 /** True when host is exactly a brand's domain or a subdomain of one. */
 export function isBrandDomain(host, b) {
   if (!host || !b) return false;
   const h = String(host).toLowerCase().replace(/\.$/, "");
   const domains = b.domains || (b.domain ? [b.domain] : []);
-  return domains.some((d) => h === d || h.endsWith("." + d));
+  if (domains.some((d) => h === d || h.endsWith("." + d))) return true;
+  return b.kind === "bank" && isBankIn(h);
 }
 
 /** The brand entry whose domain owns this host, or null. */

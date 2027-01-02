@@ -26,7 +26,7 @@ document.getElementById("test").addEventListener("click", () => {
     result.summary = narrate(result);
     const category = result.scam?.primary?.name;
     say(
-      `Local check works: ${result.verdict} · ${result.confidence}%${category ? ` · ${category}` : ""}`,
+      `Working. The sample was marked ${result.verdict}${category ? ` (${category})` : ""}, ${result.confidence}% sure.`,
       "ok",
     );
   } catch (e) {
@@ -34,4 +34,3 @@ document.getElementById("test").addEventListener("click", () => {
   }
 });
 
-say("The engine is bundled into this extension. Nothing leaves the browser.", "ok");

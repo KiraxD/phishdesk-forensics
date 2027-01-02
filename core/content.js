@@ -39,7 +39,7 @@ function hit(key, title, detail, evidence, meta = {}) {
  * here, the message is a fake login page in an email.
  */
 export function detectPasswordField(html) {
-  const m = String(html || "").match(/<input\b[^>]*\btype\s*=\s*["']?password["']?[^>]*>/i);
+  const m = String(html || "").match(/<input\b[^<>]*\btype\s*=\s*["']?password["']?[^<>]*>/i);
   if (!m) return null;
   return hit(
     "passwordField",
@@ -51,7 +51,7 @@ export function detectPasswordField(html) {
 
 /** A form whose action posts somewhere other than the sender's own domain. */
 export function detectExternalForm(html, fromDomain) {
-  const forms = [...String(html || "").matchAll(/<form\b[^>]*\baction\s*=\s*["']([^"']+)["'][^>]*>/gi)];
+  const forms = [...String(html || "").matchAll(/<form\b[^<>]*\baction\s*=\s*["']([^"']+)["'][^<>]*>/gi)];
   for (const f of forms) {
     const action = f[1].trim();
     if (!action || /^#|^javascript:|^mailto:/i.test(action)) continue;
@@ -69,7 +69,8 @@ export function detectExternalForm(html, fromDomain) {
       "formToExternalHost",
       `Message contains a form that submits to ${host}`,
       `The body includes a <form> whose action points at ${host}, not at the sender's own domain (${fromDomain || "none given"}). A form in an email that posts to a third-party host is collecting whatever is typed into it.`,
-      { kind: "url", ref: action, text: quoteAround(html, f.index, f[0].length) }
+      { kind: "url", ref: action, text: quoteAround(html, f.index, f[0].length) },
+      { collects: /<input\b[^<>]*\b(?:type\s*=\s*["']?password|name\s*=\s*["']?[^"'<>]*(?:pass|pwd|otp|pin|cvv|card|account|user|login|email))/i.test(String(html).slice(f.index)) }
     );
   }
   return null;
@@ -195,13 +196,15 @@ export function detectUpiCollect(bodyText) {
   // how you pay. The scan only counts here when the message is about money.
   const moneyContext = /\b(?:refund|payment|amount|receive|credit|upi|pay|transfer|collect|cashback|money|rupees|rs\.?|inr)\b/i.test(t);
   const patterns = [
-    { re: /\b(?:approve|accept|authori[sz]e)\b[^.]{0,30}\b(?:collect|payment|request|mandate)\b/i, label: "approve a collect request" },
+    { re: /\b(?:approve|accept|authori[sz]e)\b[^.]{0,30}\b(?:collect|mandate)\b/i, label: "approve a collect request" },
+    { re: /\b(?:approve|accept|authori[sz]e)\b[^.]{0,30}\b(?:payment|request)\b/i, label: "approve a collect request", needsReward: true },
     { re: /\b(?:enter|share|type)\b[^.]{0,20}\b(?:upi|m-?pin|pin)\b/i, label: "enter a UPI PIN" },
     { re: /\bscan\b[^.]{0,20}\b(?:qr|code)\b/i, label: "scan a QR code", needsMoney: true },
     { re: /\b(?:money will be|amount will be)\b[^.]{0,40}\b(?:debited|deducted)\b/i, label: "money will be debited" },
   ];
   for (const p of patterns) {
     if (p.needsMoney && !moneyContext) continue;
+    if (p.needsReward && !/\b(?:refund|cashback|reversal|reward|prize|receive|credited?|kyc|blocked|bonus)\b/i.test(t)) continue;
     const m = t.match(p.re);
     if (m) {
       return hit(
@@ -307,7 +310,7 @@ export function detectQrCode(html, bodyText, attachments = []) {
   const t = String(bodyText || "");
   const h = String(html || "");
   const textHit = t.match(/\b(?:scan|scanning)\b[^.]{0,25}\b(?:qr|code|barcode)\b/i);
-  const imgHit = h.match(/<img\b[^>]*(?:src|alt)\s*=\s*["'][^"']*qr[^"']*["'][^>]*>/i);
+  const imgHit = h.match(/<img\b[^<>]*\b(?:src|alt)\s*=\s*["'][^"'<>]*\bqr(?:[-_ ]?code)?\b[^"'<>]*["'][^<>]*>/i);
   const fileHit = attachments.find((a) => /\bqr\b|qrcode/i.test(a.name || ""));
   if (!textHit && !imgHit && !fileHit) return null;
   const what = fileHit ? `the attached image "${fileHit.name}"` : imgHit ? "an embedded image" : "the wording";
@@ -350,6 +353,8 @@ export function detectEncodingAnomalies(parsed, bodyText, html) {
     ));
   }
 
+  // Only when it is still base64 after decoding: an encoded part is how every
+  // mail system ships non-ASCII text and is not a signal.
   const body = String(parsed.body || "");
   const compact = body.replace(/\s+/g, "");
   if (compact.length > 240 && /^[A-Za-z0-9+/=]+$/.test(compact) && !/[a-z]{4,}/i.test(String(bodyText || ""))) {
@@ -385,7 +390,7 @@ export function detectMixedScript(bodyText, subject = "") {
   const bad = [];
   for (const w of words) {
     const hasLatin = /[a-zA-Z]/.test(w);
-    const hasCyrGreek = /[\u0370-\u03ff\u0400-\u04ff]/.test(w);
+    const hasCyrGreek = /[\u0370-\u058f]/.test(w);
     if (hasLatin && hasCyrGreek) bad.push(w);
   }
   if (!bad.length) return null;
@@ -512,7 +517,7 @@ export function detectSpacedLetters(bodyText) {
  *          them without re-parsing.
  */
 export function analyzeContent(ctx) {
-  const { parsed, bodyText, html, subject, fromDomain, attachments = [] } = ctx;
+  const { parsed, bodyText, askText = bodyText, html, subject, fromDomain, attachments = [] } = ctx;
   const hits = [];
   const facts = { wallets: [], upiIds: [], phones: [], hasPasswordField: false, hasQr: false };
 
@@ -544,7 +549,7 @@ export function analyzeContent(ctx) {
     hits.push(upi.hit);
   }
 
-  const collect = detectUpiCollect(bodyText);
+  const collect = detectUpiCollect(askText);
   if (collect) hits.push(collect);
 
   const macro = detectMacroPrompt(bodyText);
@@ -569,7 +574,7 @@ export function analyzeContent(ctx) {
 
   for (const h of detectEncodingAnomalies(parsed, bodyText, html)) hits.push(h);
 
-  const mixed = detectMixedScript(bodyText, subject);
+  const mixed = detectMixedScript(ctx.originalText ?? bodyText, subject);
   if (mixed) hits.push(mixed);
 
   const greeting = detectGenericGreeting(bodyText);

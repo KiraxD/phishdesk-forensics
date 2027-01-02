@@ -3,6 +3,9 @@
 // header remembers the exact raw line number(s) it came from, so findings can
 // cite the precise source line. No network, no dependencies.
 
+import { readBody, decodeWords } from "./mime.js";
+import { strip, hiddenInWords } from "./disguise.js";
+
 /**
  * Normalise line endings and split a raw message into an array of lines.
  * Returns { lines } where lines is 0-indexed but we expose 1-based numbers.
@@ -172,43 +175,9 @@ export function parseReceived(value) {
   };
 }
 
-/**
- * Decode base64 to text in any host: Node has Buffer, the browser has atob and
- * TextDecoder. Without this the browser shows an encoded Subject as
- * "=?UTF-8?B?...?=", which is exactly the line a reader needs to read.
- */
-function decodeBase64(text) {
-  const clean = String(text || "").replace(/\s+/g, "");
-  if (typeof Buffer !== "undefined") {
-    try { return Buffer.from(clean, "base64").toString("utf8"); } catch { /* fall through */ }
-  }
-  try {
-    const binary = atob(clean);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    return new TextDecoder("utf-8").decode(bytes);
-  } catch {
-    return String(text || "");
-  }
-}
-
-/** Decode a small set of MIME encoded-words in Subject/From for display. */
+/** Decode MIME encoded-words in Subject/From/filenames, in their own charset. */
 export function decodeEncodedWords(str) {
-  if (!str) return str;
-  return str.replace(/=\?([^?]+)\?([bBqQ])\?([^?]*)\?=/g, (_, charset, enc, text) => {
-    try {
-      if (enc.toLowerCase() === "b") {
-        return decodeBase64(text);
-      } else {
-        const q = text.replace(/_/g, " ").replace(/=([0-9A-Fa-f]{2})/g, (_, h) =>
-          String.fromCharCode(parseInt(h, 16))
-        );
-        return q;
-      }
-    } catch {
-      return text;
-    }
-  });
+  return decodeWords(str);
 }
 
 /**
@@ -216,13 +185,20 @@ export function decodeEncodedWords(str) {
  */
 /**
  * True when the text starts with something that looks like RFC 5322 headers:
- * two or more `Name: value` lines at the top, before any blank line.
+ * two or more `Name: value` fields at the top, before any blank line.
+ *
+ * Folded lines belong to the field above them. Real mail nearly always starts
+ * with a folded Received or Authentication-Results header, so treating a fold as
+ * "not a header" would throw away every header the message has.
  */
 function looksLikeHeaders(lines) {
   let seen = 0;
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     if (!line.trim()) break;
-    if (/^[A-Za-z][A-Za-z0-9-]{1,40}:\s?/.test(line)) seen += 1;
+    if (/^[ \t]/.test(line) && seen) continue;
+    if (i === 0 && /^>?From \S+/.test(line)) continue; // mbox separator
+    if (/^[A-Za-z][A-Za-z0-9_-]{1,60}:(?:\s|$)/.test(line)) seen += 1;
     else return false;
     if (seen >= 2) return true;
   }
@@ -230,7 +206,7 @@ function looksLikeHeaders(lines) {
 }
 
 export function parseEmail(raw) {
-  raw = String(raw || "");
+  raw = String(raw || "").replace(/^\ufeff?\s*\n/, "");
   const lines = splitLines(raw);
 
   // A message forwarded from a phone, a shared text or a pasted scam body often
@@ -248,7 +224,7 @@ export function parseEmail(raw) {
 
   const headerEnd = findHeaderEnd(lines);
   const headers = parseHeaderBlock(lines, headerEnd);
-  const body = lines.slice(headerEnd + 1).join("\n");
+  const rawBody = lines.slice(headerEnd + 1).join("\n");
 
   // index by name (keep arrays; several Received etc.)
   const byName = {};
@@ -258,6 +234,15 @@ export function parseEmail(raw) {
   const first = (name) => (byName[name] ? byName[name][0] : null);
   const all = (name) => byName[name] || [];
 
+  const content = readBody(
+    {
+      "content-type": first("content-type")?.value || "",
+      "content-transfer-encoding": first("content-transfer-encoding")?.value || "",
+    },
+    rawBody
+  );
+  const body = content.body;
+
   const fromH = first("from");
   const replyToH = first("reply-to");
   const returnPathH = first("return-path");
@@ -266,16 +251,24 @@ export function parseEmail(raw) {
   const dateH = first("date");
   const msgIdH = first("message-id");
 
-  const from = fromH ? { ...parseAddress(fromH.value), display: decodeEncodedWords(parseAddress(fromH.value).display), header: fromH } : null;
+  const from = fromH ? { ...parseAddress(fromH.value), display: strip(decodeEncodedWords(parseAddress(fromH.value).display)), header: fromH } : null;
   const replyTo = replyToH ? { ...parseAddress(replyToH.value), header: replyToH } : null;
   const returnPath = returnPathH ? { ...parseAddress(returnPathH.value), header: returnPathH } : null;
 
   const received = all("received").map((h) => ({ ...parseReceived(h.value), header: h }));
 
-  const authResultsHeaders = all("authentication-results").map((h) => ({
-    results: parseAuthResults(h.value),
-    header: h,
-  }));
+  // The topmost Authentication-Results was written by the server that received
+  // the message. Anything below it from another server came with the message, and
+  // a sender can type "dmarc=pass" there, so only the receiver's own are read.
+  const serverOf = (v) => {
+    const id = v.split(";")[0].trim().split(/\s+/)[0].toLowerCase();
+    return id.includes("=") ? "" : id;
+  };
+  const allAuth = all("authentication-results");
+  const receiver = allAuth.length ? serverOf(allAuth[0].value) : "";
+  const authResultsHeaders = allAuth
+    .filter((h, i) => i === 0 || (receiver && serverOf(h.value) === receiver))
+    .map((h) => ({ results: parseAuthResults(h.value), header: h }));
   const receivedSpf = all("received-spf").map((h) => ({ ...parseReceivedSpf(h.value), header: h }));
   const dkimSignatures = all("dkim-signature").map((h) => {
     const dm = h.value.match(/\bd=([^;\s]+)/i);
@@ -290,12 +283,17 @@ export function parseEmail(raw) {
     headers,
     byName,
     body,
+    rawBody,
     from,
     replyTo,
     returnPath,
     to: toH ? parseAddressList(toH.value) : [],
     toHeader: toH,
-    subject: subjectH ? decodeEncodedWords(subjectH.value) : "",
+    subject: subjectH ? strip(decodeEncodedWords(subjectH.value)) : "",
+    disguised: {
+      name: fromH ? hiddenInWords(decodeEncodedWords(parseAddress(fromH.value).display)) : 0,
+      subject: subjectH ? hiddenInWords(decodeEncodedWords(subjectH.value)) : 0,
+    },
     subjectHeader: subjectH,
     date: dateH ? dateH.value : "",
     dateHeader: dateH,
