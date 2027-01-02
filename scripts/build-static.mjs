@@ -38,6 +38,24 @@ for (const entry of fs.readdirSync(CORE, { withFileTypes: true })) {
   fs.copyFileSync(path.join(CORE, entry.name), path.join(DIST, "core", entry.name));
 }
 
+// The screenshot and QR readers. They come from npm at a pinned version and are
+// served from this origin, so reading a picture never contacts anyone else. The
+// page loads them only when somebody picks an image.
+const NM = path.join(ROOT, "node_modules");
+const VENDOR = path.join(DIST, "vendor");
+fs.mkdirSync(VENDOR, { recursive: true });
+const CORES = ["tesseract-core-lstm.wasm.js", "tesseract-core-simd-lstm.wasm.js", "tesseract-core-relaxedsimd-lstm.wasm.js"];
+for (const [from, to] of [
+  ["tesseract.js/dist/tesseract.esm.min.js", "tesseract.js"],
+  ["tesseract.js/dist/worker.min.js", "worker.js"],
+  ...CORES.map((f) => [`tesseract.js-core/${f}`, f]),
+  ["@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz", "eng.traineddata.gz"],
+  ["@tesseract.js-data/hin/4.0.0_best_int/hin.traineddata.gz", "hin.traineddata.gz"],
+  ["jsqr/dist/jsQR.js", "jsqr.js"],
+]) {
+  fs.copyFileSync(path.join(NM, from), path.join(VENDOR, to));
+}
+
 // A build is only useful if the engine it shipped is complete: the service
 // worker caches a fixed list of modules, and a missing one breaks offline use.
 const sw = fs.readFileSync(path.join(DIST, "sw.js"), "utf8");

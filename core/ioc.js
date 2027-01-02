@@ -127,7 +127,9 @@ export function buildIOCs(report) {
 const CSV_COLUMNS = ["type", "value", "defanged", "risk", "note", "source"];
 
 function csvCell(v) {
-  const s = String(v ?? "");
+  // A subject line can start with "=" and spreadsheets run that as a formula.
+  // The leading apostrophe keeps it as text.
+  const s = String(v ?? "").replace(/^(?=[=+\-@\t\r])/, "'");
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 

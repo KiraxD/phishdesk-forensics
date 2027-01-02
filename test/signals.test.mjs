@@ -213,13 +213,13 @@ test("history: first contact is recorded as context, not an accusation", () => {
   assert.deepEqual(out.hits.map((h) => h.key), ["firstContact"]);
 });
 
-test("history: a known sender switching domain is flagged", () => {
+test("history: a known sender's name on another domain is flagged", () => {
   const rec = updateRecord(newRecord(senderKey("accounts@walnutfolks.example"), 1), {
-    fromAddress: "accounts@walnutfolks.example", fromDomain: "walnutfolks.example",
+    fromAddress: "accounts@walnutfolks.example", fromName: "Walnut Folks", fromDomain: "walnutfolks.example",
     linkDomains: ["walnutfolks.example"], pressureCount: 1, moneyRequest: false, verdict: "clean",
   }, 2);
   const out = evaluateHistory(rec, {
-    fromAddress: "accounts@walnutfolks.example", fromDomain: "walnutfolks-payments.example",
+    fromAddress: "accounts@walnutfolks-payments.example", fromName: "Walnut Folks", fromDomain: "walnutfolks-payments.example",
     linkDomains: ["walnutfolks.example"], pressureCount: 1, moneyRequest: false,
   });
   assert.ok(out.hits.some((h) => h.key === "senderDomainChanged"));
@@ -252,7 +252,7 @@ test("history: the record never stores message text", () => {
   }, 5);
   const json = JSON.stringify(rec);
   assert.ok(!json.includes("body"));
-  assert.deepEqual(Object.keys(rec).sort(), ["count", "domains", "firstSeen", "key", "lastSeen", "linkDomains", "pressureRaw", "pressureAvg", "sawMoneyRequest", "v", "verdicts"].sort().filter((k) => k !== "pressureRaw"));
+  assert.deepEqual(Object.keys(rec).sort(), ["count", "domains", "firstSeen", "key", "lastSeen", "linkDomains", "name", "pressureRaw", "pressureAvg", "sawMoneyRequest", "v", "verdicts"].sort().filter((k) => k !== "pressureRaw"));
 });
 
 // ---------------------------------------------------------------------------
@@ -376,7 +376,8 @@ for (const [file, expected] of Object.entries(SIGNAL_MAP)) {
     for (const id of expected) {
       assert.ok(ids.includes(id), `${file} did not produce ${id}. Got: ${ids.join(", ")}`);
     }
-    assert.equal(r.verdict, "phishing");
+    // An odd relay path alone is how forwarded mail looks too.
+    assert.equal(r.verdict, file.includes("received-chain-anomalies") ? "suspicious" : "phishing");
     const withEvidence = r.findings.filter((f) => f.weight > 0 && f.evidence);
     assert.ok(withEvidence.length >= 2, "every sample should cite evidence");
   });

@@ -11,8 +11,8 @@ android {
         applicationId = "app.phishdesk"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.3.0"
     }
 
     // A release build is signed with the keystore the CI supplies, or with the

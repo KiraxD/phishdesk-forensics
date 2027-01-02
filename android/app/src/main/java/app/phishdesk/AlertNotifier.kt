@@ -12,7 +12,6 @@ import android.os.Build
 object AlertNotifier {
 
     const val CHANNEL = "phishdesk_alerts"
-    private const val NOTIFICATION_ID = 4711
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -41,8 +40,11 @@ object AlertNotifier {
             putExtra(ReportActivity.EXTRA_SOURCE, source)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
+        // One id per message, so a second scam does not replace the first alert or
+        // open the first one's report.
+        val id = verdict.raw.hashCode()
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        val pending = PendingIntent.getActivity(context, 0, intent, flags)
+        val pending = PendingIntent.getActivity(context, id, intent, flags)
 
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(context, CHANNEL)
@@ -60,6 +62,6 @@ object AlertNotifier {
             .build()
 
         context.getSystemService(NotificationManager::class.java)
-            .notify(NOTIFICATION_ID, notif)
+            .notify(id, notif)
     }
 }

@@ -9,6 +9,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
 COPY . .
+RUN npm run build:web
 
 # Reports live here. Mount a volume on this path to keep history across
 # container restarts: -v phishdesk-data:/data

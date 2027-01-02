@@ -15,8 +15,8 @@ npm run check      # unit tests + corpus accuracy (fails under 90%)
 ## Adding a detection
 
 1. Add the rule to the right module: identity and transport signals in
-   `lib/analyzer.js`, link structure in `lib/links.js`, language and scam
-   categories in `lib/scams.js`.
+   `core/analyzer.js`, link structure in `core/links.js`, language and scam
+   categories in `core/scams.js`.
 2. Give it a weight in the `WEIGHTS` table and make sure the finding cites the
    artifact that produced it (`evidence`).
 3. Add at least one sample to `corpus/phishing/` that fails without the rule and

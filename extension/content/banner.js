@@ -9,7 +9,7 @@
   const VERDICT_TEXT = {
     phishing: "Likely phishing",
     suspicious: "Suspicious",
-    clean: "Looks safe",
+    clean: "Nothing suspicious found",
   };
 
   function el(tag, className, text) {
@@ -74,7 +74,7 @@
       const foot = el("div", "pd-foot");
       foot.appendChild(
         document.createTextNode(
-          "Checked in this tab. Only the sender, subject and message body were sent to PhishDesk"
+          "Checked inside this browser. Nothing was uploaded"
         )
       );
       if (reportUrl) {
@@ -100,7 +100,7 @@
         clear();
         root.className = "pd-banner pd-error";
         root.appendChild(el("div", "pd-verdict", "PhishDesk could not check this message"));
-        root.appendChild(el("div", "pd-foot", message || "The PhishDesk endpoint did not answer."));
+        root.appendChild(el("div", "pd-foot", message || "Reload the page and open the message again."));
       },
       update(data) {
         const verdict = data.verdict || "suspicious";

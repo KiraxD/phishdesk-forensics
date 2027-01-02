@@ -1,3 +1,179 @@
+// core/mime.js
+var MAX_DEPTH = 8;
+var MAX_PARTS = 200;
+function base64ToBytes(text) {
+  const clean = String(text || "").replace(/[^A-Za-z0-9+/]/g, "");
+  const usable = clean.length % 4 === 1 ? clean.slice(0, -1) : clean;
+  const bin = atob(usable + "===".slice((usable.length + 3) % 4));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function decodeCharset(bytes, charset) {
+  const wanted = String(charset || "utf-8").trim().toLowerCase();
+  for (const label of [wanted, "utf-8"]) {
+    try {
+      return new TextDecoder(label).decode(bytes);
+    } catch {
+    }
+  }
+  return "";
+}
+function quotedPrintableToBytes(text) {
+  const joined = String(text || "").replace(/=[ \t]*\n/g, "");
+  const src = new TextEncoder().encode(joined);
+  const out = new Uint8Array(src.length);
+  const hex = (c) => c >= 48 && c <= 57 ? c - 48 : c >= 65 && c <= 70 ? c - 55 : c >= 97 && c <= 102 ? c - 87 : -1;
+  let n = 0;
+  for (let i = 0; i < src.length; i++) {
+    if (src[i] === 61 && i + 2 < src.length) {
+      const hi = hex(src[i + 1]);
+      const lo = hex(src[i + 2]);
+      if (hi >= 0 && lo >= 0) {
+        out[n++] = hi * 16 + lo;
+        i += 2;
+        continue;
+      }
+    }
+    out[n++] = src[i];
+  }
+  return out.slice(0, n);
+}
+function decodeWords(str) {
+  if (!str) return str;
+  return String(str).replace(/(\?=)\s+(?==\?[^?]+\?[bq]\?)/gi, "$1").replace(/=\?([^?*]+)(?:\*[^?]*)?\?([bq])\?([^?]*)\?=/gi, (whole, charset, enc, text) => {
+    try {
+      const bytes = enc.toLowerCase() === "b" ? base64ToBytes(text) : quotedPrintableToBytes(text.replace(/_/g, " "));
+      return decodeCharset(bytes, charset);
+    } catch {
+      return whole;
+    }
+  });
+}
+function param(value, name) {
+  const m = String(value || "").match(new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|([^\\s;]+))`, "i"));
+  return m ? m[1] ?? m[2] : "";
+}
+function splitPart(text) {
+  const src = text.replace(/^\n/, "");
+  const noHeaders = text.startsWith("\n") || !/^[\w-]+:/.test(src);
+  if (noHeaders) return { headers: {}, body: src };
+  const end = src.indexOf("\n\n");
+  const head = end < 0 ? src : src.slice(0, end);
+  const headers = {};
+  for (const line2 of head.replace(/\n[ \t]+/g, " ").split("\n")) {
+    const m = line2.match(/^([\w-]+)\s*:\s*(.*)$/);
+    if (m && !(m[1].toLowerCase() in headers)) headers[m[1].toLowerCase()] = m[2];
+  }
+  return { headers, body: end < 0 ? "" : src.slice(end + 2) };
+}
+function decodeBytes(body, cte) {
+  const enc = String(cte || "").trim().toLowerCase();
+  if (enc.startsWith("base64")) return base64ToBytes(body);
+  if (enc.startsWith("quoted-printable")) return quotedPrintableToBytes(body);
+  return null;
+}
+function decodeText(body, headers) {
+  try {
+    const bytes = decodeBytes(body, headers["content-transfer-encoding"]);
+    return bytes ? decodeCharset(bytes, param(headers["content-type"], "charset")) : body;
+  } catch {
+    return body;
+  }
+}
+function walk(headers, body, visit, depth, budget) {
+  if (depth > MAX_DEPTH || budget.left-- <= 0) return;
+  const type = (headers["content-type"] || "text/plain").split(";")[0].trim().toLowerCase();
+  const boundary = param(headers["content-type"], "boundary");
+  if (type.startsWith("multipart/") && boundary) {
+    const marker = `
+--${boundary}`;
+    const chunks = `
+${body}`.split(marker);
+    for (const chunk of chunks.slice(1)) {
+      if (chunk.startsWith("--")) break;
+      const part = splitPart(chunk.replace(/^[ \t]*\n/, ""));
+      walk(part.headers, part.body, visit, depth + 1, budget);
+    }
+    return;
+  }
+  if (type === "message/rfc822") {
+    const inner = splitPart(body);
+    walk(inner.headers, inner.body, visit, depth + 1, budget);
+    return;
+  }
+  visit(type, headers, body);
+}
+function readBody(headers, body) {
+  const texts = [];
+  const htmls = [];
+  walk(headers, body, (type, h, raw) => {
+    if (/attachment/i.test(h["content-disposition"] || "")) return;
+    if (type === "text/html") htmls.push(decodeText(raw, h));
+    else if (type === "text/plain") texts.push(decodeText(raw, h));
+  }, 0, { left: MAX_PARTS });
+  const text = texts.join("\n");
+  const html = htmls.join("\n");
+  if (!text && !html) {
+    const multipart = /^multipart\//i.test(headers["content-type"] || "");
+    return { body: multipart ? "" : body, text: "", html: "", decoded: false };
+  }
+  const thin = html && htmlToText(html).length < 40;
+  return { body: html ? thin && text ? `${html}
+${text}` : html : text, text, html, decoded: true };
+}
+function extractImages(headers, body, { max = 6, maxBytes = 3e6 } = {}) {
+  const out = [];
+  walk(headers, body, (type, h, raw) => {
+    if (!type.startsWith("image/") || out.length >= max || raw.length > maxBytes * 1.4) return;
+    try {
+      const bytes = decodeBytes(raw, h["content-transfer-encoding"]);
+      if (bytes) out.push({ type, name: decodeWords(param(h["content-type"], "name") || param(h["content-disposition"], "filename")), bytes });
+    } catch {
+    }
+  }, 0, { left: MAX_PARTS });
+  return out;
+}
+var NAMED = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", zwnj: "", zwj: "", shy: "", rsquo: "'", lsquo: "'", ldquo: '"', rdquo: '"', ndash: "-", mdash: "-", copy: "(c)", reg: "(r)", hellip: "..." };
+function decodeEntities(s) {
+  return String(s || "").replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|([a-z]{2,8}));?/gi, (whole, dec, hex, name) => {
+    if (name) return NAMED[name.toLowerCase()] ?? whole;
+    const code = dec ? Number(dec) : parseInt(hex, 16);
+    try {
+      return code ? String.fromCodePoint(code) : "";
+    } catch {
+      return "";
+    }
+  });
+}
+function looksHtml(s) {
+  return /<(?:!doctype|html|head|body|a|div|table|tr|td|p|br|span|img|form|input|font|center|style|b|strong|h[1-6]|ul|li)\b[^<>]*>/i.test(String(s || ""));
+}
+function dropBlocks(html, tag) {
+  const lower = html.toLowerCase();
+  const open = `<${tag}`;
+  const close = `</${tag}`;
+  let out = "";
+  let at = 0;
+  for (; ; ) {
+    const s = lower.indexOf(open, at);
+    if (s < 0) return out + html.slice(at);
+    const e = lower.indexOf(close, s);
+    if (e < 0) return out + html.slice(at);
+    out += html.slice(at, s) + " ";
+    const gt = html.indexOf(">", e);
+    at = gt < 0 ? html.length : gt + 1;
+  }
+}
+function htmlToText(body) {
+  let s = String(body || "");
+  if (looksHtml(s)) {
+    for (const tag of ["style", "script", "title"]) s = dropBlocks(s, tag);
+    s = s.replace(/<!--[^>]*-->/g, " ").replace(/<\/?(?:p|div|td|tr|table|li|ul|h[1-6]|br)\b[^<>]*>/gi, "").replace(/<[^<>]+>/g, " ");
+  }
+  return decodeEntities(s).replace(/\r/g, "").replace(/\n[ \t]*\n/g, "").replace(/[^\S\u0001]+/g, " ").replace(/ ?(?:\u0001 ?)+/g, "\n\n").trim();
+}
+
 // core/parser.js
 function splitLines(raw) {
   return raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
@@ -120,53 +296,24 @@ function parseReceived(value) {
     date: dateM ? dateM[1].trim() : ""
   };
 }
-function decodeBase64(text) {
-  const clean = String(text || "").replace(/\s+/g, "");
-  if (typeof Buffer !== "undefined") {
-    try {
-      return Buffer.from(clean, "base64").toString("utf8");
-    } catch {
-    }
-  }
-  try {
-    const binary = atob(clean);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    return new TextDecoder("utf-8").decode(bytes);
-  } catch {
-    return String(text || "");
-  }
-}
 function decodeEncodedWords(str) {
-  if (!str) return str;
-  return str.replace(/=\?([^?]+)\?([bBqQ])\?([^?]*)\?=/g, (_, charset, enc, text) => {
-    try {
-      if (enc.toLowerCase() === "b") {
-        return decodeBase64(text);
-      } else {
-        const q = text.replace(/_/g, " ").replace(
-          /=([0-9A-Fa-f]{2})/g,
-          (_2, h) => String.fromCharCode(parseInt(h, 16))
-        );
-        return q;
-      }
-    } catch {
-      return text;
-    }
-  });
+  return decodeWords(str);
 }
 function looksLikeHeaders(lines) {
   let seen = 0;
-  for (const line of lines) {
-    if (!line.trim()) break;
-    if (/^[A-Za-z][A-Za-z0-9-]{1,40}:\s?/.test(line)) seen += 1;
+  for (let i = 0; i < lines.length; i++) {
+    const line2 = lines[i];
+    if (!line2.trim()) break;
+    if (/^[ \t]/.test(line2) && seen) continue;
+    if (i === 0 && /^>?From \S+/.test(line2)) continue;
+    if (/^[A-Za-z][A-Za-z0-9_-]{1,60}:(?:\s|$)/.test(line2)) seen += 1;
     else return false;
     if (seen >= 2) return true;
   }
   return false;
 }
 function parseEmail(raw) {
-  raw = String(raw || "");
+  raw = String(raw || "").replace(/^\ufeff?\s*\n/, "");
   const lines = splitLines(raw);
   if (lines.length && !looksLikeHeaders(lines)) {
     const text = lines.join("\n").trim();
@@ -181,13 +328,21 @@ ${text}`);
   }
   const headerEnd = findHeaderEnd(lines);
   const headers = parseHeaderBlock(lines, headerEnd);
-  const body = lines.slice(headerEnd + 1).join("\n");
+  const rawBody = lines.slice(headerEnd + 1).join("\n");
   const byName = {};
   for (const h of headers) {
     (byName[h.name] ||= []).push(h);
   }
   const first = (name) => byName[name] ? byName[name][0] : null;
   const all = (name) => byName[name] || [];
+  const content = readBody(
+    {
+      "content-type": first("content-type")?.value || "",
+      "content-transfer-encoding": first("content-transfer-encoding")?.value || ""
+    },
+    rawBody
+  );
+  const body = content.body;
   const fromH = first("from");
   const replyToH = first("reply-to");
   const returnPathH = first("return-path");
@@ -199,10 +354,13 @@ ${text}`);
   const replyTo = replyToH ? { ...parseAddress(replyToH.value), header: replyToH } : null;
   const returnPath = returnPathH ? { ...parseAddress(returnPathH.value), header: returnPathH } : null;
   const received = all("received").map((h) => ({ ...parseReceived(h.value), header: h }));
-  const authResultsHeaders = all("authentication-results").map((h) => ({
-    results: parseAuthResults(h.value),
-    header: h
-  }));
+  const serverOf = (v) => {
+    const id = v.split(";")[0].trim().split(/\s+/)[0].toLowerCase();
+    return id.includes("=") ? "" : id;
+  };
+  const allAuth = all("authentication-results");
+  const receiver = allAuth.length ? serverOf(allAuth[0].value) : "";
+  const authResultsHeaders = allAuth.filter((h, i) => i === 0 || receiver && serverOf(h.value) === receiver).map((h) => ({ results: parseAuthResults(h.value), header: h }));
   const receivedSpf = all("received-spf").map((h) => ({ ...parseReceivedSpf(h.value), header: h }));
   const dkimSignatures = all("dkim-signature").map((h) => {
     const dm = h.value.match(/\bd=([^;\s]+)/i);
@@ -216,6 +374,7 @@ ${text}`);
     headers,
     byName,
     body,
+    rawBody,
     from,
     replyTo,
     returnPath,
@@ -405,13 +564,13 @@ function detectHomoglyph(host, brands) {
 var BRANDS = [
   // global tech and consumer
   { brand: "paypal", name: "PayPal", domains: ["paypal.com", "paypal.me"], kind: "wallet" },
-  { brand: "microsoft", name: "Microsoft", domains: ["microsoft.com", "microsoftonline.com", "office.com", "office365.com", "live.com", "outlook.com"], kind: "tech" },
+  { brand: "microsoft", name: "Microsoft", domains: ["microsoft.com", "microsoftonline.com", "office.com", "office365.com", "live.com", "outlook.com", "microsoft365.com", "sharepoint.com", "cloud.microsoft", "windows.com", "aka.ms"], kind: "tech" },
   { brand: "office365", name: "Microsoft 365", domains: ["office.com", "office365.com", "microsoft.com"], aliases: ["office"], kind: "tech" },
   { brand: "outlook", name: "Outlook", domains: ["outlook.com", "office.com", "microsoft.com"], kind: "tech" },
   { brand: "apple", name: "Apple", domains: ["apple.com", "icloud.com"], kind: "tech" },
   { brand: "icloud", name: "iCloud", domains: ["icloud.com", "apple.com"], kind: "tech" },
-  { brand: "amazon", name: "Amazon", domains: ["amazon.com", "amazon.in", "amazon.co.uk", "amazonaws.com"], kind: "retail" },
-  { brand: "google", name: "Google", domains: ["google.com", "google.co.in", "accounts.google.com", "googlemail.com"], kind: "tech" },
+  { brand: "amazon", name: "Amazon", domains: ["amazon.com", "amazon.in", "amazon.co.uk", "amazonaws.com", "amazon.jobs", "amazonpay.in", "amzn.to", "amzn.in"], kind: "retail" },
+  { brand: "google", name: "Google", domains: ["google.com", "google.co.in", "accounts.google.com", "googlemail.com", "gmail.com", "google.co.uk", "googleapis.com", "forms.gle", "goo.gl", "youtube.com", "withgoogle.com"], kind: "tech" },
   { brand: "netflix", name: "Netflix", domains: ["netflix.com"], kind: "tech" },
   { brand: "facebook", name: "Facebook", domains: ["facebook.com", "fb.com", "meta.com"], kind: "tech" },
   { brand: "instagram", name: "Instagram", domains: ["instagram.com", "facebook.com", "meta.com"], kind: "tech" },
@@ -538,11 +697,15 @@ function freeMailProvider(host) {
 function brandTokens(b) {
   return [b.brand, ...b.aliases || []].filter(Boolean);
 }
+function isBankIn(host) {
+  return /^(?:[a-z0-9-]+\.)+bank\.in$/.test(String(host || "").toLowerCase().replace(/\.$/, ""));
+}
 function isBrandDomain(host, b) {
   if (!host || !b) return false;
   const h = String(host).toLowerCase().replace(/\.$/, "");
   const domains = b.domains || (b.domain ? [b.domain] : []);
-  return domains.some((d) => h === d || h.endsWith("." + d));
+  if (domains.some((d) => h === d || h.endsWith("." + d))) return true;
+  return b.kind === "bank" && isBankIn(h);
 }
 function brandForHost(host) {
   if (!host) return null;
@@ -601,6 +764,7 @@ var SHORTENERS = /* @__PURE__ */ new Set([
   "vzturl.com",
   "trib.al"
 ]);
+var CHEAP_TLD = /\.(?:online|site|shop|store|live|app|support|help|xyz|top|icu|vip|club|info|click|link|buzz|cfd|sbs|website|space|pro|tk|ml|ga|cf|gq|cc|in\.net)$/;
 var REDIRECT_PARAMS = [
   "url",
   "u",
@@ -628,11 +792,87 @@ var REDIRECT_PARAMS = [
 function normaliseLabel(label) {
   return String(label || "").toLowerCase().replace(/rn/g, "m").replace(/0/g, "o").replace(/1/g, "l").replace(/3/g, "e").replace(/4/g, "a").replace(/5/g, "s").replace(/[^a-z]/g, "");
 }
+var SHARED_HOSTS = [
+  "github.io",
+  "gitlab.io",
+  "web.app",
+  "firebaseapp.com",
+  "vercel.app",
+  "netlify.app",
+  "pages.dev",
+  "workers.dev",
+  "r2.dev",
+  "herokuapp.com",
+  "onrender.com",
+  "glitch.me",
+  "weebly.com",
+  "wixsite.com",
+  "wixstudio.com",
+  "webflow.io",
+  "framer.app",
+  "framer.website",
+  "blogspot.com",
+  "square.site",
+  "godaddysites.com",
+  "000webhostapp.com",
+  "replit.app",
+  "repl.co",
+  "surge.sh",
+  "ngrok.io",
+  "ngrok-free.app",
+  "trycloudflare.com",
+  "dweb.link",
+  "azurewebsites.net",
+  "web.core.windows.net",
+  "blob.core.windows.net",
+  "translate.goog",
+  "s3.amazonaws.com",
+  "run.app",
+  "amplifyapp.com",
+  "azurestaticapps.net",
+  "dns.army",
+  "duckdns.org",
+  "storage.googleapis.com",
+  "sites.google.com",
+  "myshopify.com",
+  "lovable.app"
+];
+function sharedHost(host) {
+  const h = String(host || "").toLowerCase();
+  return SHARED_HOSTS.find((s) => h === s || h.endsWith("." + s)) || "";
+}
+function isFormPage(url) {
+  return /^https?:\/\/(?:forms\.gle\/|docs\.google\.com\/forms|forms\.office\.com|forms\.cloud\.microsoft|[\w-]+\.typeform\.com|(?:www\.)?jotform\.com|form\.jotform\.com)/i.test(String(url || ""));
+}
 function registrableDomain(host) {
   if (!host) return "";
   const labels = host.toLowerCase().split(".");
   if (labels.length <= 2) return host.toLowerCase();
+  const shared = sharedHost(host);
+  if (shared) return labels.slice(-(shared.split(".").length + 1)).join(".");
   const twoLevel = /* @__PURE__ */ new Set([
+    "bank.in",
+    "fin.in",
+    "edu.in",
+    "nic.in",
+    "res.in",
+    "mil.in",
+    "in.net",
+    "gov.au",
+    "org.au",
+    "net.au",
+    "ac.uk",
+    "me.uk",
+    "ltd.uk",
+    "plc.uk",
+    "gov.br",
+    "net.br",
+    "org.br",
+    "com.de",
+    "com.ua",
+    "ac.jp",
+    "ne.jp",
+    "or.jp",
     "co.uk",
     "com.au",
     "co.jp",
@@ -691,13 +931,16 @@ function embeddedUrl(url) {
   } catch {
     return null;
   }
+  const own = registrableDomain(parsed.hostname);
+  const googleRedirect = /(^|\.)google\.[a-z.]+$/.test(parsed.hostname) && parsed.pathname === "/url";
   for (const [k, v] of parsed.searchParams) {
-    if (!REDIRECT_PARAMS.includes(k.toLowerCase())) continue;
+    if (!REDIRECT_PARAMS.includes(k.toLowerCase()) && !(googleRedirect && k === "q")) continue;
     const value = String(v || "").trim();
     if (!/^(?:https?:)?\/\/|^[a-z0-9-]+(?:\.[a-z0-9-]+)+\//i.test(value)) continue;
     const absolute = value.startsWith("//") ? `https:${value}` : value.startsWith("http") ? value : `https://${value}`;
     try {
       const inner = new URL(absolute);
+      if (registrableDomain(inner.hostname) === own) continue;
       return { param: k, url: absolute, host: inner.hostname.toLowerCase() };
     } catch {
       continue;
@@ -717,7 +960,7 @@ function classifyHost(host) {
   let homoglyph = null;
   let brandSubdomain = null;
   if (!ipLit && reg) {
-    const owner = brandForHost(host);
+    const owner = brandForHost(host) || (isBankIn(host) ? { brand: "", name: "a regulated Indian bank" } : null);
     if (owner) {
       return { host, registrable: reg, flags, lookalike: null, homoglyph: null, shownHost: punycodeToUnicode(host), owner };
     }
@@ -728,8 +971,8 @@ function classifyHost(host) {
     }
   }
   const labels = host.split(".").filter(Boolean);
-  const regLabel = labels.length >= 2 ? labels[labels.length - 2] : labels[0] || "";
-  const subLabels = labels.slice(0, Math.max(0, labels.length - 2));
+  const regLabel = reg.split(".")[0] || "";
+  const subLabels = labels.slice(0, Math.max(0, labels.length - reg.split(".").length));
   if (!ipLit && !lookalike && subLabels.length) {
     for (const b of BRANDS) {
       if (isBrandDomain(host, b)) continue;
@@ -747,7 +990,7 @@ function classifyHost(host) {
     for (const b of BRANDS) {
       if (isBrandDomain(host, b)) continue;
       const names = brandTokens(b);
-      if (names.includes(regLabel)) continue;
+      if (names.includes(regLabel) && !CHEAP_TLD.test(host)) continue;
       if (names.some((tok) => hostTokens.includes(tok))) {
         flags.push("brand-domain");
         break;
@@ -778,30 +1021,61 @@ function classifyHost(host) {
     shownHost: punycodeToUnicode(host)
   };
 }
+var BARE_LINK = /(^|[\s(<"':>,])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){1,5}(?:com|in|net|org|info|xyz|top|online|site|shop|club|live|app|co|io|me|cc|link|click|icu|vip|store|website|space|tech|biz|us|uk|ly|gd|pro|help|support|cfd|sbs|buzz|tk|ml|ga|cf|gq)(?:\/[^\s<>"')\]]*)?)(?=$|[\s)>"',;:!?.])/g;
 function extractPlainUrls(text) {
   const urls = [];
   const re = /\b(?:https?:\/\/|www\.)[^\s<>"')\]]+/gi;
   let m;
-  while (m = re.exec(text)) {
-    let u = m[0].replace(/[.,;:!?]+$/, "");
+  const rest = text.replace(re, (u) => {
+    u = u.replace(/[.,;:!?]+$/, "");
     if (u.toLowerCase().startsWith("www.")) u = "http://" + u;
     urls.push({ url: u, text: u, source: "text" });
+    return " ";
+  });
+  BARE_LINK.lastIndex = 0;
+  while (m = BARE_LINK.exec(rest)) {
+    const shown = m[2].replace(/[.,;:!?]+$/, "");
+    const name = shown.split("/")[0].split(".").slice(-2)[0];
+    if (name.length < 3 && !shown.includes("/")) continue;
+    urls.push({ url: "http://" + shown, text: shown, source: "text" });
   }
   return urls;
 }
 function extractHtmlLinks(html) {
   const links = [];
-  const re = /<a\b[^>]*?href\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>([\s\S]*?)<\/a>/gi;
+  const re = /<a\b[^<>]*?\bhref\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))[^<>]*>/gi;
+  const lower = html.toLowerCase();
   let m;
+  let stripped = "";
+  let at = 0;
   while (m = re.exec(html)) {
-    const href = (m[2] ?? m[3] ?? m[4] ?? "").trim();
-    if (!href || /^(mailto:|tel:|#|javascript:)/i.test(href)) continue;
-    const anchorText = m[5].replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
-    links.push({ url: href, text: anchorText || href, source: "html" });
+    stripped += html.slice(at, m.index) + " ";
+    const end = re.lastIndex;
+    let close = lower.indexOf("</a", end);
+    const next = lower.indexOf("<a ", end);
+    if (close < 0 || next >= 0 && next < close) close = next < 0 ? end : next;
+    at = close;
+    const href = decodeEntities(m[2] ?? m[3] ?? m[4] ?? "").replace(/[\t\n\r]/g, "").trim();
+    if (!href || /^(mailto:|tel:|sms:|#|javascript:|data:|cid:)/i.test(href)) continue;
+    if (!/^(?:https?:)?\/\/|^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:[/?#:]|$)/i.test(href)) continue;
+    const url = href.startsWith("//") ? "https:" + href : /^[a-z]+:\/\//i.test(href) ? href : "http://" + href;
+    const anchorText = decodeEntities(html.slice(end, close).replace(/<[^<>]+>/g, " ")).replace(/\s+/g, " ").trim();
+    links.push({ url, text: anchorText || url, source: "html" });
   }
-  const stripped = html.replace(/<a\b[\s\S]*?<\/a>/gi, " ").replace(/<[^>]+>/g, " ");
-  for (const u of extractPlainUrls(stripped)) links.push(u);
+  stripped += html.slice(at);
+  for (const u of extractPlainUrls(htmlToText(stripped))) links.push(u);
   return links;
+}
+function unwrap(url) {
+  try {
+    const u = new URL(url);
+    if (/\.safelinks\.protection\.outlook\.com$/i.test(u.hostname)) {
+      const inner = u.searchParams.get("url");
+      if (inner && /^https?:\/\//i.test(inner)) return inner;
+    }
+  } catch {
+  }
+  return url;
 }
 function hostOf(url) {
   try {
@@ -815,7 +1089,8 @@ function hostOf(url) {
 function textDestMismatch(link) {
   if (link.source !== "html") return null;
   const t = link.text.trim();
-  const textUrlMatch = t.match(/\b((?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[^\s]*)?)/i);
+  if (t.length > 200) return null;
+  const textUrlMatch = t.match(/^\W*((?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[^\s]*)?)\W*$/i);
   if (!textUrlMatch) return null;
   const shownHost = hostOf(
     textUrlMatch[1].startsWith("http") ? textUrlMatch[1] : "http://" + textUrlMatch[1]
@@ -841,8 +1116,8 @@ function anchorBrandMismatch(link) {
 }
 function extractLinks(body) {
   body = String(body || "");
-  const isHtml = /<a\b|<html|<body|<div|<table|<p\b/i.test(body);
-  const raw = isHtml ? extractHtmlLinks(body) : extractPlainUrls(body);
+  const isHtml = looksHtml(body);
+  const raw = (isHtml ? extractHtmlLinks(body) : extractPlainUrls(body)).slice(0, 400).map((l) => ({ ...l, url: unwrap(l.url) }));
   const seen = /* @__PURE__ */ new Set();
   const links = [];
   for (const l of raw) {
@@ -857,6 +1132,10 @@ function extractLinks(body) {
     if (mismatch) cls.flags.push("text-mismatch");
     if (anchorBrand) cls.flags.push("anchor-brand-mismatch");
     if (embedded) cls.flags.push("open-redirect-param");
+    if (sharedHost(host)) cls.flags.push("shared-host");
+    if (isFormPage(l.url)) cls.flags.push("form-page");
+    if (/\.(?:apk|xapk|apks)(?:[?#]|$)/i.test(l.url)) cls.flags.push("app-download");
+    else if (/\.(?:exe|msi|scr|bat|vbs|js|hta|iso|jar|ps1|lnk)(?:[?#]|$)/i.test(l.url.replace(/^https?:\/\/[^/?#]+/i, ""))) cls.flags.push("program-download");
     links.push({
       url: l.url,
       text: l.text,
@@ -1122,6 +1401,7 @@ function buildAuthSummary(parsed, opts = {}) {
 }
 
 // core/scams.js
+var MONEY_IN = /\b(?:refund|cashback|reversal|reward|prize|receive|credited?|collect|kyc|blocked|suspended|bonus)\b/i;
 var CATEGORIES = [
   {
     key: "job",
@@ -1132,7 +1412,11 @@ var CATEGORIES = [
       { re: /\b(?:work from home|work-from-home|data entry|part[- ]time job|typing job|copy paste job)\b/i, label: "work-from-home job pitch", w: 7 },
       { re: /\bearn\s*(?:up to\s*)?(?:₹|rs\.?|inr)\s*[\d,]{3,}\s*(?:per|\/)\s*(?:day|week|month)\b/i, label: "daily/monthly earning promise", w: 9 },
       { re: /\b(?:no experience|fresher[s]? welcome|any graduate|10th pass|12th pass)\b/i, label: "no-experience pitch", w: 5 },
-      { re: /\b(?:registration|joining|training|security|verification)\s*(?:fee|charge|deposit)\b/i, label: "fee to join", w: 12 },
+      { re: /\b(?:ghar baithe|ghar se kaam|roz(?:ana)?)\b[^.]{0,40}\b(?:kama\w*|paise|rs|\u20b9)/i, label: "ghar baithe kamao pitch", w: 10 },
+      { re: /(?:घर बैठे)[^।]{0,40}(?:कमा|पैसे)/i, label: "ghar baithe kamao pitch", w: 10 },
+      { re: /\b(?:like|rate|review|subscribe)\b[^.]{0,30}\b(?:youtube|videos?|hotels?|google maps|restaurants?)\b[^.]{0,60}\b(?:earn|paid|\u20b9|rs|per (?:like|task|review))/i, label: "paid to like or rate", w: 12 },
+      { re: /\b(?:prepaid|telegram|daily|merchant) tasks?\b/i, label: "task job", w: 8 },
+      { re: /\b(?:registration|joining|training|security|verification)\s*(?:fee|charge|deposit)\b/i, label: "fee to join", w: 12, needs: /\b(?:jobs?|intern(?:ship)?|hir(?:e|ing)|offer letter|salary|stipend|work from home|data entry|recruit\w*|placement|vacanc\w+|position|earn|candidate)\b/i },
       { re: /\b(?:interview|hr|offer letter)\b[^.]{0,40}\b(?:whatsapp|telegram)\b/i, label: "interview over chat app", w: 8 },
       { re: /\b(?:internship|job)\b[^.]{0,60}\b(?:immediate joining|limited seats|only \d+ seats)\b/i, label: "urgency in hiring", w: 6 },
       { re: /\b(?:send|share)\s+(?:your\s+)?(?:aadhaar|pan|bank details|account number)\b/i, label: "asks for ID or bank details up front", w: 10 }
@@ -1147,6 +1431,7 @@ var CATEGORIES = [
       { re: /\b(?:you(?:'ve| have)? won|congratulations[^.]{0,30}\bwon|lucky (?:winner|draw)|jackpot)\b/i, label: "you have won", w: 12 },
       { re: /\b(?:lottery|lucky draw|kbc|prize money|mega prize)\b/i, label: "lottery or prize draw", w: 9 },
       { re: /\bclaim (?:your )?(?:prize|reward|gift)\b/i, label: "claim your prize", w: 8 },
+      { re: /(?:लॉटरी|इनाम|बधाई)[^।]{0,40}(?:जीत|मिल)|\b(?:lottery|inaam|lucky draw)\b[^.]{0,30}\b(?:jeet|jeeta|mila)\w*/i, label: "you have won", w: 12 },
       { re: /\b(?:processing fee|handling charges|customs duty|tax) [^.]{0,40}\b(?:to release|to claim|before delivery)\b/i, label: "fee to release the prize", w: 12 },
       { re: /\b(?:gift (?:card|voucher) worth|iphone|smartphone)\b[^.]{0,40}\b(?:won|winner|selected)\b/i, label: "high-value gift lure", w: 8 }
     ]
@@ -1185,11 +1470,18 @@ var CATEGORIES = [
     nextStep: "A bank never asks for KYC, a PIN, an OTP or a UPI collect approval through a link or a call. Check any request inside your own bank app, and decline a collect request you did not start.",
     patterns: [
       { re: /\b(?:kyc|re-?kyc|know your customer)\b/i, label: "KYC", w: 9 },
+      { re: /(?:केवाईसी|के वाई सी)/i, label: "KYC", w: 9 },
+      { re: /\b(?:khata|account|card|yono|sim)\b[^.]{0,40}\b(?:band|block) (?:ho|kar|kiya|ho gaya|hone)\b/i, label: "account will be frozen", w: 12 },
+      { re: /(?:खाता|कार्ड|अकाउंट|सिम)[^।]{0,40}(?:बंद|ब्लॉक)/i, label: "account will be frozen", w: 12 },
+      { re: /\b(?:pan|aadhaar|aadhar|kyc)\b[^.]{0,25}\b(?:update|link|verify)\b[^.]{0,20}\b(?:kar(?:e|en|ein|o)|karein|now|today|turant|immediately)\b/i, label: "update PAN or KYC now", w: 12 },
+      { re: /\b(?:net ?banking|yono|mobile banking)\b[^.]{0,30}\b(?:is |has been |will be )?(?:locked|blocked|suspended|deactivated|expired?)\b/i, label: "netbanking is locked", w: 13 },
+      { re: /\b(?:otp|pin)\b[^.]{0,20}\b(?:batao|bataiye|batayein|bata do|bhejo|share karo|share karein)\b|(?:ओटीपी|पिन)[^।]{0,20}(?:बताएं|बताइए|भेजें)/i, label: "asks to share an OTP", w: 14 },
+      { re: /\breward points?\b[^.]{0,50}\b(?:expir\w+|redeem)\b/i, label: "reward points expiring", w: 9 },
       { re: /\b(?:upi|gpay|google pay|phonepe|paytm|bhim|vpa|collect request)\b/i, label: "UPI app named", w: 8 },
       { re: /\b(?:account|card)\b[^.]{0,40}\b(?:will be (?:frozen|blocked|suspended)|blocked)\b/i, label: "account will be frozen", w: 11 },
       { re: /\b(?:refund|reversal|cashback)\b[^.]{0,50}\b(?:share|enter|confirm|approve|accept)\b/i, label: "refund that needs approval", w: 12 },
       { re: /\b(?:rbi|reserve bank|npci|income tax refund)\b/i, label: "regulator named", w: 7 },
-      { re: /\b(?:approve|accept) (?:the |this )?(?:collect |payment )?request\b/i, label: "asks to approve a request", w: 14 },
+      { re: /\b(?:approve|accept) (?:the |this )?(?:upi )?(?:collect |payment )?request\b/i, label: "asks to approve a request", w: 14, needs: MONEY_IN },
       { re: /\benter (?:your )?upi (?:pin|m-?pin)\b/i, label: "asks for the UPI PIN", w: 14 },
       { re: /\bscan (?:this |the |below )?qr\b[^.]{0,90}\b(?:refund|payment|amount|upi|receive|credit|collect)\b/i, label: "scan a QR to receive money", w: 12 },
       { re: /\bshare (?:the )?otp\b/i, label: "asks to share an OTP", w: 14 },
@@ -1249,6 +1541,57 @@ var CATEGORIES = [
       { re: /\b(?:gst|gstin|epfo|esic)\b[^.]{0,40}\b(?:notice|due|penalty)\b/i, label: "statutory notice", w: 8 },
       { re: /\b(?:pay|settle)\b[^.]{0,30}\b(?:penalty|fine|challan|due)\b[^.]{0,40}\b(?:link|here|online)\b/i, label: "pay the fine by link", w: 12 }
     ]
+  },
+  {
+    key: "arrest",
+    name: "Digital arrest scam",
+    weight: 1.3,
+    nextStep: "There is no such thing as a digital arrest. No police force, CBI, ED, customs or court questions anyone on a video call or takes money to clear a name. Hang up, tell someone you trust, and report it on 1930.",
+    patterns: [
+      { re: /\bdigital(?:ly)? arrest(?:ed)?\b|डिजिटल अरेस्ट/i, label: "digital arrest", w: 16, unless: /\b(?:awareness|beware of|no such thing as|stay safe from|what is)\b/i },
+      { re: /\b(?:cbi|ncb|narcotics|enforcement directorate|cyber ?(?:crime|cell)|customs|trai|police|crime branch)\b[^.]{0,60}\b(?:officer|department|inspector|calling|case|notice|investigation)\b/i, label: "claims to be police or an agency", w: 7 },
+      { re: /\b(?:parcel|package|courier|aadhaar|sim|account)\b[^.]{0,80}\b(?:drugs?|mdma|narcotics|illegal|money laundering|contraband)\b/i, label: "your name is tied to a crime", w: 12 },
+      { re: /\b(?:join|stay on|come on|attend)\b[^.]{0,30}\b(?:skype|video call|zoom|whatsapp call)\b/i, label: "stay on a video call", w: 9, needs: /\b(?:police|cbi|arrest|warrant|officer|court|customs|case)\b/i },
+      { re: /\b(?:do not|don'?t|dont) (?:tell|inform|contact|disclose (?:this )?to)\b[^.]{0,20}\b(?:anyone|anybody|family|bank)\b/i, label: "told to keep it secret", w: 10 },
+      { re: /\b(?:arrest warrant|non[- ]bailable|warrant (?:has been )?issued)\b|गिरफ्तारी वारंट|गिरफ़्तारी/i, label: "arrest warrant", w: 11 }
+    ]
+  },
+  {
+    key: "utility",
+    name: "Electricity or gas disconnection scam",
+    weight: 1.3,
+    nextStep: "Do not call the number in the message. Check the bill in your electricity board's own app or on the number printed on an old bill. No board cuts supply the same night over a text.",
+    patterns: [
+      { re: /\b(?:electricity|power|light|bijli|gas)\b[^.]{0,60}\b(?:disconnect(?:ed|ion)?|cut(?: off)?|kat (?:jay?ega|jay?egi|diya jay?ega)|band ho)\b/i, label: "supply will be cut", w: 13 },
+      { re: /(?:बिजली|गैस)[^।]{0,60}(?:काट|कट जाए|बंद)/i, label: "supply will be cut", w: 13 },
+      { re: /\b(?:previous|last) month(?:'s)? bill\b[^.]{0,30}\bnot (?:been )?(?:updated|paid)\b/i, label: "last bill not updated", w: 10 },
+      { re: /\b(?:electricity|power|bijli|lineman)\b[^.]{0,20}\b(?:officer|adhikari|department)\b|बिजली (?:अधिकारी|विभाग)|अधिकारी (?:को|से)[^।]{0,20}(?:कॉल|संपर्क)/i, label: "call the officer", w: 8 },
+      { re: /\b(?:tonight|aaj raat)\b|आज रात/i, label: "tonight", w: 5 }
+    ]
+  },
+  {
+    key: "apk",
+    name: "Fake app install (APK) scam",
+    weight: 1.3,
+    nextStep: "Do not install it. An app file sent in a message can read your OTPs and drain your account. Banks and government schemes publish apps only on the Play Store or App Store.",
+    patterns: [
+      { re: /\b[\w-]+\.apk\b/i, label: "app file sent in a message", w: 14 },
+      { re: /\b(?:install|download)\b[^.]{0,30}\b(?:app|application|apk)\b[^.]{0,40}\b(?:receive|claim|get|update|kyc|verify|payment|subsidy)\b/i, label: "install an app to get money", w: 9 },
+      { re: /\b(?:pm[- ]?kisan|pm awas|ladli behna|ayushman|subsidy|yojana)\b|(?:योजना|सब्सिडी)/i, label: "government scheme named", w: 6 },
+      { re: /\b(?:shaadi|wedding|marriage)\b[^.]{0,30}\b(?:invitation|card|invite)\b[^.]{0,30}\.apk/i, label: "wedding card as an app", w: 14 }
+    ]
+  },
+  {
+    key: "family",
+    name: "Fake family or friend emergency",
+    weight: 1.2,
+    nextStep: "Call the person on the number you already have for them. If you cannot reach them, ask a question only they could answer before sending anything.",
+    patterns: [
+      { re: /\b(?:this is my (?:new|temporary) (?:number|phone)|my phone (?:is |got )?(?:broke|broken|lost|damaged)|lost my phone|naya number)\b/i, label: "new number, old phone gone", w: 10 },
+      { re: /\b(?:hi|hello|hey) (?:mum|mom|dad|papa|mummy|uncle|aunty)\b/i, label: "family greeting", w: 5 },
+      { re: /\b(?:accident|hospital|police station|emergency)\b[^.]{0,80}\b(?:send|transfer|need|bhej(?:o|do)?)\b[^.]{0,30}(?:money|paise|rs|\u20b9|urgent)/i, label: "emergency that needs money", w: 13 },
+      { re: /\b(?:send|transfer|pay|lend|bhej)\w*\b[^.]{0,40}\b(?:urgent(?:ly)?|right now|abhi|immediately)\b/i, label: "send money now", w: 6 }
+    ]
   }
 ];
 var MIN_SCORE = 10;
@@ -1260,7 +1603,7 @@ function quoteFor(text, re) {
   return snippet.length > 200 ? snippet.slice(0, 200) + "\u2026" : snippet;
 }
 function detectScams(parts) {
-  const subject = String(parts.subject || "");
+  const subject = String(parts.subject || "").replace(/^\((?:screenshot|message|no subject)\)$/, "");
   const body = String(parts.bodyText || "");
   const text = `${subject}
 ${body}`;
@@ -1270,6 +1613,8 @@ ${body}`;
     let raw = 0;
     for (const p of cat.patterns) {
       if (!p.re.test(text)) continue;
+      if (p.needs && !p.needs.test(text)) continue;
+      if (p.unless && p.unless.test(text)) continue;
       hits.push({ label: p.label, weight: p.w, quote: quoteFor(text, p.re) });
       raw += p.w;
     }
@@ -1702,7 +2047,7 @@ function hit(key, title, detail, evidence, meta = {}) {
   return { key, category: "content", title, detail, evidence, meta };
 }
 function detectPasswordField(html) {
-  const m = String(html || "").match(/<input\b[^>]*\btype\s*=\s*["']?password["']?[^>]*>/i);
+  const m = String(html || "").match(/<input\b[^<>]*\btype\s*=\s*["']?password["']?[^<>]*>/i);
   if (!m) return null;
   return hit(
     "passwordField",
@@ -1712,7 +2057,7 @@ function detectPasswordField(html) {
   );
 }
 function detectExternalForm(html, fromDomain) {
-  const forms = [...String(html || "").matchAll(/<form\b[^>]*\baction\s*=\s*["']([^"']+)["'][^>]*>/gi)];
+  const forms = [...String(html || "").matchAll(/<form\b[^<>]*\baction\s*=\s*["']([^"']+)["'][^<>]*>/gi)];
   for (const f of forms) {
     const action = f[1].trim();
     if (!action || /^#|^javascript:|^mailto:/i.test(action)) continue;
@@ -1729,7 +2074,8 @@ function detectExternalForm(html, fromDomain) {
       "formToExternalHost",
       `Message contains a form that submits to ${host}`,
       `The body includes a <form> whose action points at ${host}, not at the sender's own domain (${fromDomain || "none given"}). A form in an email that posts to a third-party host is collecting whatever is typed into it.`,
-      { kind: "url", ref: action, text: quoteAround(html, f.index, f[0].length) }
+      { kind: "url", ref: action, text: quoteAround(html, f.index, f[0].length) },
+      { collects: /<input\b[^<>]*\b(?:type\s*=\s*["']?password|name\s*=\s*["']?[^"'<>]*(?:pass|pwd|otp|pin|cvv|card|account|user|login|email))/i.test(String(html).slice(f.index)) }
     );
   }
   return null;
@@ -1859,13 +2205,15 @@ function detectUpiCollect(bodyText) {
   const t = String(bodyText || "");
   const moneyContext = /\b(?:refund|payment|amount|receive|credit|upi|pay|transfer|collect|cashback|money|rupees|rs\.?|inr)\b/i.test(t);
   const patterns = [
-    { re: /\b(?:approve|accept|authori[sz]e)\b[^.]{0,30}\b(?:collect|payment|request|mandate)\b/i, label: "approve a collect request" },
+    { re: /\b(?:approve|accept|authori[sz]e)\b[^.]{0,30}\b(?:collect|mandate)\b/i, label: "approve a collect request" },
+    { re: /\b(?:approve|accept|authori[sz]e)\b[^.]{0,30}\b(?:payment|request)\b/i, label: "approve a collect request", needsReward: true },
     { re: /\b(?:enter|share|type)\b[^.]{0,20}\b(?:upi|m-?pin|pin)\b/i, label: "enter a UPI PIN" },
     { re: /\bscan\b[^.]{0,20}\b(?:qr|code)\b/i, label: "scan a QR code", needsMoney: true },
     { re: /\b(?:money will be|amount will be)\b[^.]{0,40}\b(?:debited|deducted)\b/i, label: "money will be debited" }
   ];
   for (const p of patterns) {
     if (p.needsMoney && !moneyContext) continue;
+    if (p.needsReward && !/\b(?:refund|cashback|reversal|reward|prize|receive|credited?|kyc|blocked|bonus)\b/i.test(t)) continue;
     const m = t.match(p.re);
     if (m) {
       return hit(
@@ -1945,7 +2293,7 @@ function detectQrCode(html, bodyText, attachments = []) {
   const t = String(bodyText || "");
   const h = String(html || "");
   const textHit = t.match(/\b(?:scan|scanning)\b[^.]{0,25}\b(?:qr|code|barcode)\b/i);
-  const imgHit = h.match(/<img\b[^>]*(?:src|alt)\s*=\s*["'][^"']*qr[^"']*["'][^>]*>/i);
+  const imgHit = h.match(/<img\b[^<>]*\b(?:src|alt)\s*=\s*["'][^"'<>]*\bqr(?:[-_ ]?code)?\b[^"'<>]*["'][^<>]*>/i);
   const fileHit = attachments.find((a) => /\bqr\b|qrcode/i.test(a.name || ""));
   if (!textHit && !imgHit && !fileHit) return null;
   const what = fileHit ? `the attached image "${fileHit.name}"` : imgHit ? "an embedded image" : "the wording";
@@ -2116,7 +2464,7 @@ function detectSpacedLetters(bodyText) {
   );
 }
 function analyzeContent(ctx) {
-  const { parsed, bodyText, html, subject, fromDomain, attachments = [] } = ctx;
+  const { parsed, bodyText, askText = bodyText, html, subject, fromDomain, attachments = [] } = ctx;
   const hits = [];
   const facts = { wallets: [], upiIds: [], phones: [], hasPasswordField: false, hasQr: false };
   const pf = detectPasswordField(html);
@@ -2140,7 +2488,7 @@ function analyzeContent(ctx) {
     facts.upiIds.push(upi.vpa);
     hits.push(upi.hit);
   }
-  const collect = detectUpiCollect(bodyText);
+  const collect = detectUpiCollect(askText);
   if (collect) hits.push(collect);
   const macro = detectMacroPrompt(bodyText);
   if (macro) hits.push(macro);
@@ -2339,6 +2687,18 @@ function senderKey(fromAddress) {
   const a = String(fromAddress || "").trim().toLowerCase();
   return a || "";
 }
+function nameKey(name) {
+  const n = String(name || "").trim().toLowerCase().replace(/\s+/g, " ");
+  return n.length >= 5 && !n.includes("@") ? n : "";
+}
+function findPrior(store, address, name) {
+  const key = senderKey(address);
+  if (!key) return null;
+  if (store?.[key]) return store[key];
+  const wanted = nameKey(name);
+  const twin = wanted && Object.values(store || {}).find((r) => r?.count && nameKey(r.name) === wanted);
+  return twin || newRecord(key);
+}
 function newRecord(key, now = Date.now()) {
   return {
     v: RECORD_VERSION,
@@ -2367,6 +2727,7 @@ function updateRecord(record, obs, now = Date.now()) {
   return {
     v: RECORD_VERSION,
     key,
+    name: String(obs.fromName || r.name || "").slice(0, 80),
     firstSeen: r.firstSeen || now,
     lastSeen: now,
     count,
@@ -2398,19 +2759,20 @@ function evaluateHistory(record, obs) {
   }
   const known = (record.domains || []).filter(Boolean);
   const domain = String(obs.fromDomain || "").toLowerCase();
-  if (known.length && domain && !known.includes(domain)) {
+  if (record.key !== senderKey(obs.fromAddress) && known.length && domain && !known.includes(domain)) {
     hits.push({
       key: "senderDomainChanged",
       category: "history",
-      title: `Sender has written before from ${known[0]}, now from ${domain}`,
-      detail: `This device has received ${record.count} earlier message${record.count === 1 ? "" : "s"} from ${senderKey(obs.fromAddress)}, sent from ${known.slice(0, 3).join(", ")}. This one comes from ${domain}. The same mailbox address cannot move between domains: a different domain under the same address is either a forgery or a lookalike of the one you know.`,
+      title: `Same name as a sender you know, different address (${domain})`,
+      detail: `"${record.name}" has written to this device before from ${record.key}. This message uses the same name but comes from ${senderKey(obs.fromAddress)}. People do change address, and impostors copy names, so confirm it on a channel you already use.`,
       evidence: {
         kind: "text",
         ref: "local history",
-        text: `known domain${known.length === 1 ? "" : "s"}: ${known.slice(0, 3).join(", ")}
-this message: ${domain}`
+        text: `known: ${record.key}
+this message: ${senderKey(obs.fromAddress)}`
       }
     });
+    return { hits, isFirst: false };
   }
   const pressure = Number(obs.pressureCount || 0);
   const baseline = Number(record.pressureAvg || 0);
@@ -2446,6 +2808,75 @@ this message: ${domain}`
   return { hits, isFirst: false };
 }
 
+// core/advice.js
+var SECRET = "(?:otp|one[- ]time (?:code|password|pin)|password|passcode|pin|cvv|card (?:number|details)|bank details|verification code|security code|credentials)";
+var WARN = new RegExp(
+  "\\b(?:never|do not|don['\u2019]?t|will not|won['\u2019]?t|not to|does not|doesn['\u2019]?t)\\b[^.!?,;]{0,30}\\b(?:share|disclose|reveal|ask|asks|request|requests|give|send|provide|enter)\\b[^.!?]{0,90}\\b" + SECRET + "\\b",
+  "i"
+);
+var WARN_BACK = new RegExp(
+  "\\b" + SECRET + "\\b[^.!?,;]{0,40}\\b(?:never|do not|don['\u2019]?t|should not|must not)\\b[^.!?,;]{0,20}\\b(?:share|disclose|reveal|be shared)\\b|\\b" + SECRET + "\\b[^.!?]{0,40}\\b(?:kisi|kisiko)\\b[^.!?]{0,30}\\b(?:na|mat|nahi|nahin)\\b|(?:\u0913\u091F\u0940\u092A\u0940|\u092A\u093F\u0928|\u092A\u093E\u0938\u0935\u0930\u094D\u0921|otp)[^.!?\u0964]{0,60}(?:\u0938\u093E\u091D\u093E|\u0936\u0947\u092F\u0930|\u092C\u0924\u093E\u090F\u0902|\u092C\u0924\u093E\u090F\u0901|\u092C\u0924\u093E\u092F\u0947)[^.!?\u0964]{0,10}(?:\u0928|\u0928\u093E|\u0928\u0939\u0940\u0902|\u092E\u0924)",
+  "i"
+);
+var CONDITIONAL = /\b(?:if|unless|until|otherwise|failure|agar|warna)\b|अगर|वरना/i;
+var HANDOVER = /\b(?:share|give|tell|show)\b[^.!?]{0,25}\b(?:otp|code|pin)\b[^.!?]{0,12}\b\d{3,8}\b[^.!?]{0,40}\b(?:agent|driver|partner|executive|captain|courier|rider|delivery)\b|\b(?:otp|code|pin)\b[^.!?]{0,12}\b\d{3,8}\b[^.!?]{0,60}\b(?:agent|driver|partner|executive|captain|rider|delivery)\b/i;
+function withoutAdvice(text) {
+  return String(text || "").split(/(?<=[.!?।])\s+|\n{2,}/).filter((s) => {
+    if (HANDOVER.test(s) && !/\b(?:call|reply|whatsapp|http)/i.test(s)) return false;
+    if (CONDITIONAL.test(s)) return true;
+    return !(WARN.test(s) || WARN_BACK.test(s));
+  }).join(" \n\n");
+}
+
+// core/qr.js
+var money = (v) => {
+  const n = Number(String(v || "").replace(/,/g, ""));
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+function readQr(text) {
+  const raw = String(text || "").trim();
+  if (!raw) return null;
+  if (/^upi:\/\//i.test(raw)) {
+    const query = new URLSearchParams(raw.split("?").slice(1).join("?"));
+    const get = (k) => (query.get(k) || "").trim().slice(0, 120);
+    const action = (raw.match(/^upi:\/\/([a-z]+)/i) || [])[1]?.toLowerCase() || "pay";
+    const mandate = action === "mandate";
+    const payee = get("pn");
+    const vpa = get("pa");
+    const amount = money(get("am"));
+    const who = payee ? `${payee} (${vpa || "no UPI ID"})` : vpa || "an unnamed account";
+    const sum = amount ? `\u20B9${amount.toLocaleString("en-IN")}` : "an amount you type in";
+    return {
+      kind: "upi",
+      raw,
+      mandate,
+      payee,
+      vpa,
+      amount,
+      note: get("tn"),
+      title: mandate ? `This QR sets up an automatic payment to ${who}` : `This QR pays ${sum} to ${who}`,
+      detail: mandate ? "Approving it lets them take money again later without asking. Only do this for a subscription you chose yourself." : "Scanning and entering your PIN sends money out of your account. A QR code can never put money into it. The name shown here is typed by whoever made the code, so check the name your own app shows."
+    };
+  }
+  if (/^https?:\/\//i.test(raw) || /^www\./i.test(raw)) {
+    const url = /^www\./i.test(raw) ? `http://${raw}` : raw;
+    let host = "";
+    try {
+      host = new URL(url).hostname.toLowerCase();
+    } catch {
+    }
+    return {
+      kind: "url",
+      raw,
+      url,
+      host,
+      title: `This QR opens ${host || "a web address"}`,
+      detail: `Full address: ${defang(url).slice(0, 300)}`
+    };
+  }
+  return { kind: "text", raw, title: "This QR holds plain text", detail: raw.slice(0, 300) };
+}
+
 // core/analyzer.js
 var PRESSURE_PATTERNS = [
   { re: /\burgent(?:ly)?\b/i, label: "urgent" },
@@ -2473,9 +2904,13 @@ var PRESSURE_PATTERNS = [
 ];
 var CREDENTIAL_HIGH = /\b(card number|card details|cvv|cvc|one[- ]time (?:code|pin)|otp|pin(?: number)?|ssn|social security|aadhaar|seed phrase|recovery phrase|bank account (?:details|number)|ifsc)\b/i;
 var CODE_DELIVERY = /\b(?:your|the)\s+(?:one[- ]time\s+)?(?:code|otp|pin)\s+(?:is|:)\s*[A-Z0-9-]{4,8}\b/i;
+var LURE = /\b(?:log ?in|sign ?in|password|mailbox|quota|storage|verify|verification|account|shared (?:a |an )?\S{0,40} ?with you|document shared|invoice|payment|conta|senha|fatura|pagamento|entrega|ped[aá]gio|cuenta|contrase\u00f1a|factura|paquete|konto|rechnung|passwort|paket|compte|facture|colis|payroll|salary|wallet|refund|kyc|delivery|voicemail|e-?sign)\b/i;
+var FORM_LURE = /\b(?:password|net ?banking|user ?id|otp|pin|cvv|card|account (?:number|details)|bank details|aadhaar|pan (?:card|number)|ifsc|upi)\b/i;
+var ACCOUNT_TALK = /\b(?:your (?:\w+ ){0,2}(?:account|order|payment|subscription|storage|password|parcel|package|delivery|invoice|card|wallet|mailbox|membership|refund|profile)|sign[- ]?in|log ?in|verify|suspended|expire[sd]?|unauthori[sz]ed|limited|renew(?:al)?)\b/i;
 var BEC_PATTERNS = [
-  { re: /\bgift cards?\b/i, label: "gift card request" },
+  { re: /\b(?:buy|purchase|get|pick up|need|send)\b[^.]{0,60}\b(?:gift cards?|(?:google play|itunes|apple|amazon|steam|razer)\s+(?:gift )?(?:cards?|vouchers?|codes?))\b/i, label: "gift card request" },
   { re: /\bwire transfer\b/i, label: "wire transfer" },
+  { re: /\b(?:reply|send|share|text)\b[^.]{0,25}\b(?:the )?(?:codes?|photos? of the cards?)\b[^.]{0,10}$/im, label: "asks for the card codes back" },
   { re: /\bbank (?:details|account) (?:have |has )?(?:changed|updated)\b/i, label: "bank details changed" },
   { re: /\b(?:cannot|can't|unable to) (?:call|talk)\b/i, label: "cannot take a call" },
   { re: /\bare you at your desk\b/i, label: "are you at your desk" },
@@ -2500,13 +2935,13 @@ var WEIGHTS = {
   spfSoft: 6,
   noAuth: 6,
   // identity
-  returnPathMismatch: 12,
+  returnPathMismatch: 6,
   replyToMismatch: 11,
   displayNameBrandSpoof: 18,
   fromDisplayLooksLikeAddress: 14,
   senderBrandImpersonation: 30,
   dkimDomainMismatch: 10,
-  messageIdDomainMismatch: 4,
+  messageIdDomainMismatch: 1,
   freeMailBrandClaim: 14,
   // links
   lookalikeLink: 26,
@@ -2520,11 +2955,16 @@ var WEIGHTS = {
   freshDomain30: 14,
   freshDomain90: 7,
   brandSubdomain: 28,
+  sharedHostLink: 12,
+  sharedHostLure: 24,
+  formPageLink: 4,
+  formPageLure: 26,
+  appDownload: 30,
+  programDownload: 24,
   anchorBrandMismatch: 18,
   riskyTld: 6,
   openRedirectParam: 12,
   redirectChainLong: 6,
-  redirectToOtherDomain: 5,
   senderDomainFresh: 22,
   senderDomainShape: 6,
   senderRiskyTld: 8,
@@ -2541,8 +2981,9 @@ var WEIGHTS = {
   credentialRequestHigh: 28,
   credentialRequestWithLink: 12,
   becRequest: 22,
+  brandClaim: 16,
   obfuscatedBody: 9,
-  hiddenText: 8,
+  hiddenText: 3,
   threatPerHit: 5,
   threatCap: 14,
   passwordField: 26,
@@ -2567,15 +3008,15 @@ var WEIGHTS = {
   brandCasingAnomaly: 6,
   spacedLetters: 4,
   // transport
-  privateHop: 7,
-  receivedFromMismatch: 5,
-  receivedSingleHop: 4,
-  receivedTimeGap: 8,
-  receivedDateInversion: 12,
-  dateHeaderSkew: 7,
-  internalRelayName: 7,
-  hostingSendingIp: 4,
-  residentialSendingIp: 9,
+  privateHop: 2,
+  receivedFromMismatch: 2,
+  receivedSingleHop: 2,
+  receivedTimeGap: 3,
+  receivedDateInversion: 5,
+  dateHeaderSkew: 4,
+  internalRelayName: 2,
+  hostingSendingIp: 3,
+  residentialSendingIp: 6,
   // bundled indicator list
   knownBadDomain: 45,
   knownBadIp: 40,
@@ -2584,9 +3025,11 @@ var WEIGHTS = {
   knownBadSender: 40,
   knownBadSubject: 14,
   knownBadPath: 12,
+  // the whole Received chain together can never add more than this
+  transportCap: 10,
   // sender history held on this device
   firstContact: 2,
-  senderDomainChanged: 18,
+  senderDomainChanged: 12,
   toneShift: 8,
   firstMoneyRequest: 10,
   newLinkDomain: 9,
@@ -2598,6 +3041,7 @@ var WEIGHTS = {
   returnPathAligned: -4,
   bulkSender: -6
 };
+var AMBIGUOUS_BRANDS = /* @__PURE__ */ new Set(["apple", "chase", "zoom", "slack", "notion", "steam", "axis", "cred", "vi", "ups", "lic", "outlook", "office365"]);
 function mkFinding(o) {
   return {
     id: o.id,
@@ -2633,16 +3077,15 @@ var PRIVATE_IP = /^(?:10\.|127\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])
 function isPrivateIp(ip) {
   return Boolean(ip) && PRIVATE_IP.test(String(ip).trim());
 }
-function textOf(html) {
-  return String(html || "").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/\s+/g, " ").trim();
-}
 function analyze(raw, enrich = {}, opts = {}) {
-  const quick = Boolean(opts.quick);
   const p = parseEmail(raw);
+  const noEnvelope = !p.from?.address && !p.received.length && !p.authResultsHeaders.length;
+  const quick = Boolean(opts.quick) || noEnvelope;
   const findings = [];
   const redirects = enrich.redirects || {};
   const rdap = enrich.rdap || {};
-  const bodyText = textOf(p.body);
+  const bodyText = htmlToText(p.body.slice(0, 4e5)).slice(0, 6e4);
+  const askText = withoutAdvice(bodyText);
   const haystack = (p.subject + "\n" + bodyText).toLowerCase();
   const fromDomain = p.from?.domain || "";
   const rpDomain = p.returnPath?.domain || "";
@@ -2651,7 +3094,8 @@ function analyze(raw, enrich = {}, opts = {}) {
   const senderImpersonates = Boolean(fromCls.lookalike) || (fromCls.flags || []).includes("brand-domain");
   const listUnsub = p.helpers.all("list-unsubscribe").length > 0;
   const precedence = (p.helpers.first("precedence")?.value || "").toLowerCase();
-  const bulk = listUnsub || precedence.includes("bulk") || precedence.includes("list");
+  const mailingList = precedence.includes("list") || ["list-id", "list-post", "mailing-list", "x-mailing-list", "x-mailman-version", "x-beenthere"].some((h) => p.helpers.all(h).length);
+  const bulk = listUnsub || mailingList || precedence.includes("bulk") || precedence.includes("list");
   const pressureFactor = bulk ? 0.5 : 1;
   const shortenerFactor = bulk ? 0.4 : 1;
   const authByMethod = {};
@@ -2743,14 +3187,15 @@ function analyze(raw, enrich = {}, opts = {}) {
   }
   if (fromDomain && rpDomain) {
     if (registrableDomain(fromDomain) !== registrableDomain(rpDomain)) {
-      findings.push(mkFinding({
-        id: "id-returnpath-mismatch",
-        category: "identity",
-        title: "Return-Path domain differs from From domain",
-        detail: `The visible sender is ${p.from.address} (${fromDomain}) but the envelope Return-Path is ${p.returnPath.address} (${rpDomain}). Bounces and the true origin point elsewhere than the claimed sender.`,
-        weight: WEIGHTS.returnPathMismatch,
-        evidence: headerEvidence2(p.returnPath.header, `Return-Path domain ${rpDomain} \u2260 From domain ${fromDomain}`)
-      }));
+      if (!mailingList)
+        findings.push(mkFinding({
+          id: "id-returnpath-mismatch",
+          category: "identity",
+          title: "Return-Path domain differs from From domain",
+          detail: `The visible sender is ${p.from.address} (${fromDomain}) but the envelope Return-Path is ${p.returnPath.address} (${rpDomain}). Bounces and the true origin point elsewhere than the claimed sender.`,
+          weight: WEIGHTS.returnPathMismatch,
+          evidence: headerEvidence2(p.returnPath.header, `Return-Path domain ${rpDomain} \u2260 From domain ${fromDomain}`)
+        }));
     } else {
       const f = mkFinding({
         id: "id-returnpath-aligned",
@@ -2764,7 +3209,7 @@ function analyze(raw, enrich = {}, opts = {}) {
       creditFindings.push(f);
     }
   }
-  if (fromDomain && replyDomain && registrableDomain(fromDomain) !== registrableDomain(replyDomain)) {
+  if (fromDomain && replyDomain && !mailingList && registrableDomain(fromDomain) !== registrableDomain(replyDomain)) {
     findings.push(mkFinding({
       id: "id-replyto-mismatch",
       category: "identity",
@@ -2937,7 +3382,9 @@ function analyze(raw, enrich = {}, opts = {}) {
       }));
     }
   }
-  const links = extractLinks(p.body).map((l) => {
+  const qr = (opts.qr || []).map((t) => typeof t === "string" ? readQr(t) : t).filter(Boolean);
+  const qrLinks = qr.filter((q) => q.kind === "url").flatMap((q) => extractLinks(q.url)).map((l) => ({ ...l, source: "qr" }));
+  const links = [...extractLinks(p.body), ...qrLinks].map((l) => {
     const red = redirects[l.url];
     const domainInfo = rdap[l.registrable] || rdap[l.host];
     return { ...l, redirect: red || null, rdap: domainInfo || null };
@@ -3030,7 +3477,10 @@ real:  ${l.mismatch.realHost}` }
         category: "links",
         title: `Link text names ${l.anchorBrand.brands.join(" / ")} but goes to ${l.anchorBrand.realHost}`,
         detail: `The words on the link say ${l.anchorBrand.brands.join(" / ")}; the link itself goes to ${l.anchorBrand.realHost}. Anchor text is what a reader trusts and the href is what runs, and this link makes them disagree.`,
-        weight: WEIGHTS.anchorBrandMismatch,
+        // A news link that mentions a brand is ordinary. It matters when the
+        // message is also talking about the reader's account.
+        weight: !mailingList && ACCOUNT_TALK.test(`${p.subject}
+${bodyText.slice(0, 2e3)}`) ? WEIGHTS.anchorBrandMismatch : 4,
         evidence: { kind: "url", ref: l.url, text: `shown: ${l.text.slice(0, 90)}
 real:  ${l.anchorBrand.realHost}` }
       }));
@@ -3042,6 +3492,32 @@ real:  ${l.anchorBrand.realHost}` }
         title: `Link uses a high-abuse TLD (.${tldOf(l.host)})`,
         detail: `The link points at a .${tldOf(l.host)} domain. These TLDs are free or cheap in bulk and carry a disproportionate share of phishing; ordinary sites use them too, so this is supporting evidence rather than proof.`,
         weight: WEIGHTS.riskyTld,
+        evidence: { kind: "url", ref: l.url, text: l.host }
+      }));
+    }
+    if (l.flags.includes("app-download") || l.flags.includes("program-download")) {
+      const app = l.flags.includes("app-download");
+      findings.push(mkFinding({
+        id: `link-download-${l.host}`,
+        category: "links",
+        title: app ? `Link downloads an Android app outside the Play Store: ${l.host}` : `Link downloads a program: ${l.host}`,
+        detail: app ? "The link goes straight to an .apk file. An app installed this way skips every store check and can read SMS and OTPs, which is how fake bank, challan and scheme apps empty accounts." : "The link goes straight to a file that runs when it is opened. Legitimate senders point to a download page, not to the program itself.",
+        weight: app ? WEIGHTS.appDownload : WEIGHTS.programDownload,
+        evidence: { kind: "url", ref: l.url, text: l.url.slice(0, 160) }
+      }));
+    }
+    const hosted = l.flags.includes("shared-host") && !(fromDomain && registrableDomain(fromDomain) === l.registrable);
+    if (hosted || l.flags.includes("form-page")) {
+      const form = l.flags.includes("form-page");
+      const lure = form ? FORM_LURE.test(askText) : LURE.test(`${p.subject}
+${askText}
+${l.url}`);
+      findings.push(mkFinding({
+        id: `link-${form ? "form" : "sharedhost"}-${l.host}`,
+        category: "links",
+        title: form ? `Link opens a form anyone can make: ${l.host}` : `Link opens a page on free hosting: ${l.host}`,
+        detail: form ? `Anyone can build a form on ${l.host}, and the answers go to whoever made it. ${lure ? "This message asks for account or payment details there, which no bank or employer collects through a public form." : "That is ordinary for surveys and sign-ups; never type a password or bank details into one."}` : `${l.host} is a free hosting service where anyone can publish in minutes, so the address says nothing about who made the page. ${lure ? "A message about an account, a file or a payment that leads there is a common way to host a fake login page." : "Plenty of honest sites use it too, so this counts lightly."}`,
+        weight: form ? lure ? WEIGHTS.formPageLure : WEIGHTS.formPageLink : lure ? WEIGHTS.sharedHostLure : WEIGHTS.sharedHostLink * pressureFactor,
         evidence: { kind: "url", ref: l.url, text: l.host }
       }));
     }
@@ -3100,6 +3576,26 @@ real:  ${l.anchorBrand.realHost}` }
       }
     }
   }
+  let brandClaim = null;
+  if (!displaySpoof && !senderImpersonates && !mailingList && (fromDomain || links.length)) {
+    const opening = `${p.subject}
+${bodyText.slice(0, 500)}`;
+    const named = brandsInText(opening).filter((b) => !AMBIGUOUS_BRANDS.has(b.brand));
+    const wears = (host, b) => String(host).split(/[.-]/).includes(b.brand);
+    const owned = named.some((b) => [fromDomain, ...links.map((l) => l.host)].some((h) => h && (isBrandDomain(h, b) || wears(h, b))));
+    if (named.length && !owned && links.length && ACCOUNT_TALK.test(opening)) {
+      brandClaim = named[0];
+      findings.push(mkFinding({
+        id: "id-brand-claim",
+        category: "identity",
+        title: `Writes about your ${brandClaim.name} account, but nothing in it belongs to ${brandClaim.name}`,
+        detail: `The message talks about an account or order with ${brandClaim.name}, yet ${fromDomain ? `it was sent from ${fromDomain} and ` : ""}none of its links go to ${brandClaim.domains.slice(0, 2).join(" or ")}. The real company links to its own site.`,
+        weight: WEIGHTS.brandClaim,
+        evidence: { kind: "text", ref: "subject and opening", text: opening.slice(0, 160) }
+      }));
+    }
+  }
+  const riskyLink = findings.some((f) => /^link-(?:download|form|sharedhost)-/.test(f.id) && f.weight >= 20);
   const attachments = extractAttachments(p);
   for (const a of attachments) {
     if (a.flags.includes("double-extension")) {
@@ -3169,22 +3665,22 @@ real:  ${l.anchorBrand.realHost}` }
       evidence: { kind: "text", ref: "body", text: pressureHits.map((h) => `\u2022 ${h.label} \u2014 matched "${h.sample}"`).join("\n") }
     }));
   }
-  const SECRET = "(?:password|passcode|passphrase|one[- ]time (?:code|password|pin)|otp|pin(?: number)?|cvv|cvc|card number|card details|ssn|social security|aadhaar|seed phrase|recovery phrase|security code|bank account (?:details|number)|ifsc)";
+  const SECRET2 = "(?:password|passcode|passphrase|one[- ]time (?:code|password|pin)|otp|\\bpin\\b|cvv|cvc|card number|card details|\\bssn\\b|social security|aadhaar|(?:net ?banking|bank) (?:user ?id|login|password)|seed phrase|recovery phrase|security code|bank account (?:details|number)|ifsc)";
   const ASK = "(?:enter|re-?enter|confirm|verify|update|provide|submit|validate|supply|reply with|sign in with|log in with|share)";
-  const askForward = new RegExp(ASK + "[^.]{0,60}" + SECRET, "i");
-  const askBackward = new RegExp(SECRET + "[^.]{0,40}(?:is required|needed|to continue|to proceed)", "i");
-  const asksForSecret = (askForward.test(bodyText) || askBackward.test(bodyText)) && !CODE_DELIVERY.test(bodyText);
+  const askForward = new RegExp(ASK + "[^.]{0,60}" + SECRET2, "i");
+  const askBackward = new RegExp(SECRET2 + "[^.]{0,40}(?:is required|needed|to continue|to proceed)", "i");
+  const asksForSecret = (askForward.test(askText) || askBackward.test(askText)) && !CODE_DELIVERY.test(askText);
   if (asksForSecret) {
-    const term = (bodyText.match(new RegExp(SECRET, "i")) || [])[0] || "credentials";
+    const term = (askText.match(new RegExp(SECRET2, "i")) || [])[0] || "credentials";
     const withLink = links.length > 0;
-    const highSensitivity = CREDENTIAL_HIGH.test(bodyText);
+    const highSensitivity = CREDENTIAL_HIGH.test(askText);
     findings.push(mkFinding({
       id: "content-credential-request",
       category: "content",
       title: `Message asks the reader to supply a secret (${term.toLowerCase()})`,
       detail: `The message asks the reader to enter or confirm "${term.toLowerCase()}"${withLink ? " through a link in the message" : ""}. No legitimate service asks for ${highSensitivity ? "a card number, one-time code or account credential" : "a password or one-time code"} by email; this is the payload of most credential phishing.`,
       weight: (highSensitivity ? WEIGHTS.credentialRequestHigh : WEIGHTS.credentialRequest) + (withLink ? WEIGHTS.credentialRequestWithLink : 0),
-      evidence: { kind: "text", ref: "body", text: (bodyText.match(new RegExp(`[^.]{0,80}${SECRET}[^.]{0,40}`, "i")) || [])[0] || term }
+      evidence: { kind: "text", ref: "body", text: (askText.match(new RegExp(`[^.]{0,80}${SECRET2}[^.]{0,40}`, "i")) || [])[0] || term }
     }));
   }
   const becHits = BEC_PATTERNS.filter((pat) => pat.re.test(haystack)).map((pat) => pat.label);
@@ -3198,7 +3694,7 @@ real:  ${l.anchorBrand.realHost}` }
       evidence: { kind: "text", ref: "body", text: becHits.join(", ") }
     }));
   }
-  const hiddenText = /font-size\s*:\s*0(?:px)?|color\s*:\s*(?:#fff(?:fff)?|white)\s*;[^>]*>|display\s*:\s*none/i.test(p.body) && bodyText.length > 40;
+  const hiddenText = /font-size\s*:\s*0(?:px)?\s*[;"']|display\s*:\s*none/i.test(p.body) && bodyText.length > 40;
   if (hiddenText) {
     findings.push(mkFinding({
       id: "content-hidden-text",
@@ -3235,13 +3731,26 @@ real:  ${l.anchorBrand.realHost}` }
   const bodyFacts = analyzeContent({
     parsed: p,
     bodyText,
+    askText,
     html: p.body,
     subject: p.subject,
     fromDomain,
     attachments
   });
+  for (const q of qr.filter((x) => x.kind === "upi")) {
+    const promisesMoney = /\b(?:refund|cashback|reward|prize|receive|won|credited?|claim|bonus|lottery)\b|(?:रिफंड|इनाम|कैशबैक)/i.test(`${p.subject}
+${askText}`);
+    findings.push(mkFinding({
+      id: `qr-upi-${q.mandate ? "mandate" : "pay"}`,
+      category: "content",
+      title: q.title,
+      detail: promisesMoney ? `The message promises you money, but the code takes money from you. ${q.detail}` : q.detail,
+      weight: promisesMoney ? 44 : q.mandate ? 18 : 0,
+      evidence: { kind: "text", ref: "QR code", text: q.raw.slice(0, 200) }
+    }));
+  }
   const linkLooksBad = links.some(
-    (l) => ["homoglyph", "lookalike", "brand-domain", "brand-subdomain", "anchor-brand-mismatch", "text-mismatch", "open-redirect-param", "ip-literal"].some((f) => l.flags.includes(f))
+    (l) => ["homoglyph", "lookalike", "brand-domain", "brand-subdomain", "text-mismatch", "open-redirect-param", "ip-literal"].some((f) => l.flags.includes(f))
   );
   const moneyAsk = bodyFacts.hits.some((h) => ["walletAddress", "upiVpa", "upiCollect", "paymentAccountRequest"].includes(h.key));
   for (const h of bodyFacts.hits) {
@@ -3253,6 +3762,10 @@ real:  ${l.anchorBrand.realHost}` }
         w = 2;
         note = " Counted low: the sender authenticated as its own domain and no link in the message looks wrong.";
       }
+    }
+    if (h.key === "formToExternalHost" && !h.meta.collects) {
+      w = 3;
+      note = " Counted low: nothing in the form asks for a password, a card or an account.";
     }
     if (h.key === "qrInBody" && !moneyAsk && !bodyFacts.facts.hasPasswordField) {
       w = 4;
@@ -3334,6 +3847,7 @@ real:  ${l.anchorBrand.realHost}` }
   if (opts.history && p.from?.address) {
     history = evaluateHistory(opts.history, {
       fromAddress: p.from.address,
+      fromName: p.from.display,
       fromDomain,
       linkDomains: [...new Set(links.map((l) => l.registrable).filter(Boolean))],
       pressureCount: pressureHits.length + threatHits.length,
@@ -3360,7 +3874,7 @@ real:  ${l.anchorBrand.realHost}` }
       evidence: headerEvidence2(p.helpers.first("list-unsubscribe") || p.helpers.first("precedence"), "bulk marker")
     }));
   }
-  if (!authByMethod.spf && !authByMethod.dkim && !authByMethod.dmarc && fromDomain && replyDomain && registrableDomain(fromDomain) !== registrableDomain(replyDomain)) {
+  if (!authByMethod.spf && !authByMethod.dkim && !authByMethod.dmarc && fromDomain && replyDomain && !mailingList && registrableDomain(fromDomain) !== registrableDomain(replyDomain)) {
     findings.push(mkFinding({
       id: "content-unauth-diverted",
       category: "identity",
@@ -3370,11 +3884,12 @@ real:  ${l.anchorBrand.realHost}` }
       evidence: headerEvidence2(p.replyTo.header, `Reply-To ${replyDomain}`)
     }));
   }
-  const scam = detectScams({ subject: p.subject, bodyText });
+  const scam = detectScams({ subject: p.subject, bodyText: askText });
   if (scam.primary) {
     const p0 = scam.primary;
     const decisive = p0.hits.some((h) => h.weight >= 12);
-    const weight = decisive ? Math.max(34, Math.min(40, Math.round(p0.score * 0.7))) : Math.max(22, Math.min(34, Math.round(p0.score * 0.7)));
+    const lone = p0.hits.length === 1 && p0.hits[0].weight < 13;
+    const weight = lone ? 20 : decisive ? Math.max(34, Math.min(40, Math.round(p0.score * 0.7))) : Math.max(22, Math.min(34, Math.round(p0.score * 0.7)));
     findings.push(mkFinding({
       id: `scam-${p0.key}`,
       category: "scam",
@@ -3395,10 +3910,15 @@ real:  ${l.anchorBrand.realHost}` }
     }));
   }
   const decisiveContent = bodyFacts.hits.some(
-    (h) => ["passwordField", "formToExternalHost", "walletAddress", "upiCollect"].includes(h.key)
-  );
+    (h) => ["passwordField", "walletAddress", "upiCollect"].includes(h.key) || h.key === "formToExternalHost" && h.meta.collects
+  ) || becHits.length > 0 && isFreeMail(fromDomain);
   const listedIndicator = reputation.hits.length > 0;
-  const identityContradicted = senderImpersonates || displaySpoof || freeMailClaim || asksForSecret || decisiveContent || listedIndicator || linkLooksBad || privateHops.length > 0 && hops.length > 1;
+  const identityContradicted = senderImpersonates || displaySpoof || freeMailClaim || asksForSecret || decisiveContent || listedIndicator || linkLooksBad || Boolean(scam.primary) || riskyLink || Boolean(brandClaim);
+  if (!identityContradicted && !brandForHost(fromDomain) && !isBankIn(fromDomain)) {
+    for (const f of creditFindings) {
+      if (f.weight < 0) f.weight = Math.round(f.weight * 4) / 10;
+    }
+  }
   if (identityContradicted) {
     for (const f of creditFindings) {
       if (f.weight < 0) {
@@ -3406,6 +3926,19 @@ real:  ${l.anchorBrand.realHost}` }
         f.detail += " Not counted here: the message contradicts the identity it claims, so authenticating its own domain proves nothing.";
       }
     }
+  }
+  const chain = findings.filter((f) => f.category === "transport" && f.weight > 0);
+  const chainTotal = chain.reduce((sum, f) => sum + f.weight, 0);
+  const chainCap = allPass || mailingList ? WEIGHTS.transportCap / 2 : WEIGHTS.transportCap;
+  if (chainTotal > chainCap) {
+    for (const f of chain) f.weight = Math.round(f.weight * chainCap * 10 / chainTotal) / 10;
+  }
+  const seenKinds = {};
+  for (const f of findings) {
+    if (f.category !== "links" || f.weight <= 0) continue;
+    const kind = f.id.split("-")[1];
+    seenKinds[kind] = (seenKinds[kind] || 0) + 1;
+    if (seenKinds[kind] > 2) f.weight = 0;
   }
   const positive = findings.filter((f) => f.weight > 0).reduce((s, f) => s + f.weight, 0);
   const negative = findings.filter((f) => f.weight < 0).reduce((s, f) => s + f.weight, 0);
@@ -3458,6 +3991,7 @@ real:  ${l.anchorBrand.realHost}` }
     },
     links,
     attachments,
+    qr,
     pressureHits,
     headers: p.headers.map((h) => ({ name: h.rawName, value: h.value, line: h.line, raw: h.rawLines.map((l) => l.text).join("\n") }))
   };
@@ -3585,7 +4119,7 @@ function buildIOCs(report) {
 }
 var CSV_COLUMNS = ["type", "value", "defanged", "risk", "note", "source"];
 function csvCell(v) {
-  const s = String(v ?? "");
+  const s = String(v ?? "").replace(/^(?=[=+\-@\t\r])/, "'");
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 function iocsToCsv(bundle) {
@@ -3594,6 +4128,47 @@ function iocsToCsv(bundle) {
     rows.push(CSV_COLUMNS.map((c) => csvCell(ioc[c])).join(","));
   }
   return rows.join("\n") + "\n";
+}
+
+// core/complaint.js
+var line = (label, value) => String(value || "").trim() ? `${label}: ${String(value).trim()}` : `${label}: [fill in]`;
+function checkUtr(value) {
+  const d = String(value || "").replace(/\s/g, "");
+  if (!d) return "";
+  return /^\d{12}$/.test(d) ? "" : "UPI and IMPS reference numbers usually have 12 digits. Check it in your bank app, but do not wait for it: report now and add it later.";
+}
+function factsFromReport(result) {
+  if (!result) return {};
+  const facts = result.contentFacts || {};
+  const qr = (result.qr || []).find((q) => q.kind === "upi");
+  return {
+    scam: result.scam?.primary?.name || "",
+    paidTo: qr?.vpa || (facts.upiIds || [])[0] || (facts.wallets || [])[0] || "",
+    contact: [result.parsed?.from?.address, ...facts.phones || []].filter(Boolean).join(", "),
+    links: (result.links || []).slice(0, 5).map((l) => l.url)
+  };
+}
+function buildComplaint(f = {}) {
+  const links = (f.links || []).map((u) => `- ${defang(u)}`);
+  return [
+    "Complaint of online financial fraud",
+    "",
+    line("Name", f.name),
+    line("Mobile number", f.mobile),
+    line("Amount lost (Rs)", f.amount),
+    line("Date and time of payment", f.when),
+    line("My bank or payment app", f.bank),
+    line("Transaction ID / UTR", f.utr),
+    line("Money went to (UPI ID, account or number)", f.paidTo),
+    line("Fraudster's contact", f.contact),
+    ...f.scam ? [`Type of fraud: ${f.scam}`] : [],
+    "",
+    "What happened:",
+    String(f.story || "").trim() || "[describe in a few lines how they contacted you, what they said and what you paid]",
+    ...links.length ? ["", "Links in the message (written so they cannot be tapped):", ...links] : [],
+    "",
+    "I request you to trace the transaction, freeze the amount in the receiving account and register my complaint."
+  ].join("\n");
 }
 
 // core/summary.js
@@ -3877,8 +4452,10 @@ export {
   brandForHost,
   brandsInText,
   buildAuthSummary,
+  buildComplaint,
   buildIOCs,
   buildSummary,
+  checkUtr,
   classifyHost,
   classifyIp,
   defang,
@@ -3887,10 +4464,14 @@ export {
   detectScams,
   evaluateHistory,
   extractAttachments,
+  extractImages,
   extractLinks,
+  factsFromReport,
+  findPrior,
   freeMailProvider,
   getSample,
   hostShape,
+  htmlToText,
   iocsToCsv,
   isBrandDomain,
   isFreeMail,
@@ -3901,6 +4482,7 @@ export {
   newRecord,
   parseEmail,
   punycodeToUnicode,
+  readQr,
   receivedTime,
   refang,
   registrableDomain,

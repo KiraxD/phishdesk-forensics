@@ -8,7 +8,7 @@
 // network and CORS rules never apply, and so the answer can be cached per
 // message while the user moves between threads.
 
-import { analyze, narrate, parseEmail, updateRecord, senderKey } from "./vendor/core.mjs";
+import { analyze, narrate, parseEmail, updateRecord, senderKey, findPrior } from "./vendor/core.mjs";
 
 const cache = new Map();
 const CACHE_MAX = 40;
@@ -28,7 +28,7 @@ function toRaw(p) {
   if (p.replyTo) headers.push(`Reply-To: ${p.replyTo}`);
   if (p.subject) headers.push(`Subject: ${p.subject}`);
   if (p.headers && typeof p.headers === "string" && p.headers.trim()) headers.push(p.headers.trim());
-  const body = [p.text || "", p.html || ""].filter(Boolean).join("\n");
+  const body = p.html || p.text || "";            // the HTML already holds the text
   if (!headers.length) return body;               // body only: the parser handles it
   return `${headers.join("\n")}\n\n${body}`;
 }
@@ -52,7 +52,12 @@ function compact(result, payload) {
     verdict: result.verdict,
     confidence: result.confidence,
     score: result.score,
-    auth: result.authSummary?.line || result.authSummary?.summary || "",
+    auth: {
+      spf: result.authSummary?.spf?.result,
+      dkim: result.authSummary?.dkim?.result,
+      dmarc: result.authSummary?.dmarc?.result,
+      known: Boolean(result.authSummary?.any),
+    },
     reasons: top,
     scam,
     summary: result.summary?.lines || [],
@@ -87,10 +92,11 @@ async function analyzePayload(payload) {
     try {
       parsed = parseEmail(raw);
       const sk = senderKey(parsed.from?.address);
-      if (sk) prior = (await senderStore())[sk] || null;
+      if (sk) prior = findPrior(await senderStore(), parsed.from.address, parsed.from.display);
     } catch { /* unparseable still gets analysed */ }
 
-    const result = analyze(raw, {}, prior ? { history: prior } : {});
+    // The mail page does not show transport headers, so their absence says nothing.
+    const result = analyze(raw, {}, { quick: true, ...(prior ? { history: prior } : {}) });
     result.summary = narrate(result);
     const out = compact(result, payload);
 
@@ -103,8 +109,9 @@ async function analyzePayload(payload) {
         const moneyRequest = (result.findings || []).some((f) =>
           ["content-walletAddress", "content-upiVpa", "content-upiCollect", "content-paymentAccountRequest", "content-bec"].includes(f.id)
         );
-        store[sk] = updateRecord(store[sk] || prior, {
+        store[sk] = updateRecord(store[sk] || null, {
           fromAddress: parsed?.from?.address,
+          fromName: parsed?.from?.display,
           fromDomain: parsed?.from?.domain,
           linkDomains,
           pressureCount: (result.pressureHits || []).length,

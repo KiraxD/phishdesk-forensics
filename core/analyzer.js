@@ -23,12 +23,15 @@ import { extractLinks, registrableDomain, classifyHost } from "./links.js";
 import { extractAttachments } from "./attachments.js";
 import { buildAuthSummary } from "./auth.js";
 import { detectScams } from "./scams.js";
-import { BRANDS, brandsInText, isFreeMail, freeMailProvider, isBrandDomain } from "./brands.js";
+import { BRANDS, brandsInText, isFreeMail, freeMailProvider, isBrandDomain, brandForHost, isBankIn } from "./brands.js";
 import { isRiskyTld, tldOf, hostShape } from "./netrep.js";
 import { analyzeTransport } from "./transport.js";
 import { analyzeContent } from "./content.js";
 import { matchKnownBad, KNOWN_BAD } from "./knownbad.js";
 import { evaluateHistory } from "./history.js";
+import { htmlToText } from "./mime.js";
+import { withoutAdvice } from "./advice.js";
+import { readQr } from "./qr.js";
 
 // ---- language patterns ----
 
@@ -67,11 +70,18 @@ const CREDENTIAL_HIGH = /\b(card number|card details|cvv|cvc|one[- ]time (?:code
 const CREDENTIAL_VERBS = /\b(enter|re-?enter|confirm|verify|update|provide|submit|validate|supply|reply with)\b/i;
 const CODE_DELIVERY = /\b(?:your|the)\s+(?:one[- ]time\s+)?(?:code|otp|pin)\s+(?:is|:)\s*[A-Z0-9-]{4,8}\b/i;
 
+// Wording that turns a page on free hosting into a probable fake login.
+const LURE = /\b(?:log ?in|sign ?in|password|mailbox|quota|storage|verify|verification|account|shared (?:a |an )?\S{0,40} ?with you|document shared|invoice|payment|conta|senha|fatura|pagamento|entrega|ped[aá]gio|cuenta|contrase\u00f1a|factura|paquete|konto|rechnung|passwort|paket|compte|facture|colis|payroll|salary|wallet|refund|kyc|delivery|voicemail|e-?sign)\b/i;
+const FORM_LURE = /\b(?:password|net ?banking|user ?id|otp|pin|cvv|card|account (?:number|details)|bank details|aadhaar|pan (?:card|number)|ifsc|upi)\b/i;
+// Talk about the reader's own account or order, used with a brand's name.
+const ACCOUNT_TALK = /\b(?:your (?:\w+ ){0,2}(?:account|order|payment|subscription|storage|password|parcel|package|delivery|invoice|card|wallet|mailbox|membership|refund|profile)|sign[- ]?in|log ?in|verify|suspended|expire[sd]?|unauthori[sz]ed|limited|renew(?:al)?)\b/i;
+
 // Business-email-compromise shapes: money moved by conversation rather than
 // by an invoice system.
 const BEC_PATTERNS = [
-  { re: /\bgift cards?\b/i, label: "gift card request" },
+  { re: /\b(?:buy|purchase|get|pick up|need|send)\b[^.]{0,60}\b(?:gift cards?|(?:google play|itunes|apple|amazon|steam|razer)\s+(?:gift )?(?:cards?|vouchers?|codes?))\b/i, label: "gift card request" },
   { re: /\bwire transfer\b/i, label: "wire transfer" },
+  { re: /\b(?:reply|send|share|text)\b[^.]{0,25}\b(?:the )?(?:codes?|photos? of the cards?)\b[^.]{0,10}$/im, label: "asks for the card codes back" },
   { re: /\bbank (?:details|account) (?:have |has )?(?:changed|updated)\b/i, label: "bank details changed" },
   { re: /\b(?:cannot|can't|unable to) (?:call|talk)\b/i, label: "cannot take a call" },
   { re: /\bare you at your desk\b/i, label: "are you at your desk" },
@@ -101,13 +111,13 @@ export const WEIGHTS = {
   spfSoft: 6,
   noAuth: 6,
   // identity
-  returnPathMismatch: 12,
+  returnPathMismatch: 6,
   replyToMismatch: 11,
   displayNameBrandSpoof: 18,
   fromDisplayLooksLikeAddress: 14,
   senderBrandImpersonation: 30,
   dkimDomainMismatch: 10,
-  messageIdDomainMismatch: 4,
+  messageIdDomainMismatch: 1,
   freeMailBrandClaim: 14,
   // links
   lookalikeLink: 26,
@@ -121,6 +131,12 @@ export const WEIGHTS = {
   freshDomain30: 14,
   freshDomain90: 7,
   brandSubdomain: 28,
+  sharedHostLink: 12,
+  sharedHostLure: 24,
+  formPageLink: 4,
+  formPageLure: 26,
+  appDownload: 30,
+  programDownload: 24,
   anchorBrandMismatch: 18,
   riskyTld: 6,
   openRedirectParam: 12,
@@ -141,8 +157,9 @@ export const WEIGHTS = {
   credentialRequestHigh: 28,
   credentialRequestWithLink: 12,
   becRequest: 22,
+  brandClaim: 16,
   obfuscatedBody: 9,
-  hiddenText: 8,
+  hiddenText: 3,
   threatPerHit: 5,
   threatCap: 14,
   passwordField: 26,
@@ -167,15 +184,15 @@ export const WEIGHTS = {
   brandCasingAnomaly: 6,
   spacedLetters: 4,
   // transport
-  privateHop: 7,
-  receivedFromMismatch: 5,
-  receivedSingleHop: 4,
-  receivedTimeGap: 8,
-  receivedDateInversion: 12,
-  dateHeaderSkew: 7,
-  internalRelayName: 7,
-  hostingSendingIp: 4,
-  residentialSendingIp: 9,
+  privateHop: 2,
+  receivedFromMismatch: 2,
+  receivedSingleHop: 2,
+  receivedTimeGap: 3,
+  receivedDateInversion: 5,
+  dateHeaderSkew: 4,
+  internalRelayName: 2,
+  hostingSendingIp: 3,
+  residentialSendingIp: 6,
   // bundled indicator list
   knownBadDomain: 45,
   knownBadIp: 40,
@@ -184,9 +201,11 @@ export const WEIGHTS = {
   knownBadSender: 40,
   knownBadSubject: 14,
   knownBadPath: 12,
+  // the whole Received chain together can never add more than this
+  transportCap: 10,
   // sender history held on this device
   firstContact: 2,
-  senderDomainChanged: 18,
+  senderDomainChanged: 12,
   toneShift: 8,
   firstMoneyRequest: 10,
   newLinkDomain: 9,
@@ -198,6 +217,9 @@ export const WEIGHTS = {
   returnPathAligned: -4,
   bulkSender: -6,
 };
+
+// Brand names that are also everyday words, where a mention proves nothing.
+const AMBIGUOUS_BRANDS = new Set(["apple", "chase", "zoom", "slack", "notion", "steam", "axis", "cred", "vi", "ups", "lic", "outlook", "office365"]);
 
 function mkFinding(o) {
   return {
@@ -239,18 +261,6 @@ function isPrivateIp(ip) {
   return Boolean(ip) && PRIVATE_IP.test(String(ip).trim());
 }
 
-/** Strip tags and decode the handful of entities that matter, for language checks. */
-function textOf(html) {
-  return String(html || "")
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 /**
  * Run the full analysis.
  * @param {string} raw raw email text
@@ -262,13 +272,19 @@ export function analyze(raw, enrich = {}, opts = {}) {
   // opts.quick: the caller only has what a browser page exposed (no real
   // headers), so an absent Authentication-Results is not held against the
   // message. Everything else behaves identically.
-  const quick = Boolean(opts.quick);
   const p = parseEmail(raw);
+  // An SMS, a chat message or shared text has no headers to check, which is a
+  // fact about the channel and not about the sender.
+  const noEnvelope = !p.from?.address && !p.received.length && !p.authResultsHeaders.length;
+  const quick = Boolean(opts.quick) || noEnvelope;
   const findings = [];
   const redirects = enrich.redirects || {};
   const rdap = enrich.rdap || {};
 
-  const bodyText = textOf(p.body);
+  // A message of several hundred KB is padding; the ask is in the first part.
+  const bodyText = htmlToText(p.body.slice(0, 400_000)).slice(0, 60_000);
+  // What the message asks for, without the sentences that warn against it.
+  const askText = withoutAdvice(bodyText);
   const haystack = (p.subject + "\n" + bodyText).toLowerCase();
 
   // ---------------------------------------------------------------
@@ -283,7 +299,11 @@ export function analyze(raw, enrich = {}, opts = {}) {
 
   const listUnsub = p.helpers.all("list-unsubscribe").length > 0;
   const precedence = (p.helpers.first("precedence")?.value || "").toLowerCase();
-  const bulk = listUnsub || precedence.includes("bulk") || precedence.includes("list");
+  // Discussion lists rewrite Return-Path and Reply-To and add their own relays,
+  // so those differences are how a list works, not a sign of forgery.
+  const mailingList = precedence.includes("list") ||
+    ["list-id", "list-post", "mailing-list", "x-mailing-list", "x-mailman-version", "x-beenthere"].some((h) => p.helpers.all(h).length);
+  const bulk = listUnsub || mailingList || precedence.includes("bulk") || precedence.includes("list");
   const pressureFactor = bulk ? 0.5 : 1;
   const shortenerFactor = bulk ? 0.4 : 1;
 
@@ -381,6 +401,7 @@ export function analyze(raw, enrich = {}, opts = {}) {
   // ---------------------------------------------------------------
   if (fromDomain && rpDomain) {
     if (registrableDomain(fromDomain) !== registrableDomain(rpDomain)) {
+      if (!mailingList)
       findings.push(mkFinding({
         id: "id-returnpath-mismatch", category: "identity",
         title: "Return-Path domain differs from From domain",
@@ -401,7 +422,7 @@ export function analyze(raw, enrich = {}, opts = {}) {
     }
   }
 
-  if (fromDomain && replyDomain && registrableDomain(fromDomain) !== registrableDomain(replyDomain)) {
+  if (fromDomain && replyDomain && !mailingList && registrableDomain(fromDomain) !== registrableDomain(replyDomain)) {
     findings.push(mkFinding({
       id: "id-replyto-mismatch", category: "identity",
       title: "Reply-To points to a different domain",
@@ -588,7 +609,11 @@ export function analyze(raw, enrich = {}, opts = {}) {
   // ---------------------------------------------------------------
   // 4. Links
   // ---------------------------------------------------------------
-  const links = extractLinks(p.body).map((l) => {
+  // opts.qr: what the host read out of QR codes in a picture. A code is a link
+  // the reader cannot see, so its address goes through the same checks.
+  const qr = (opts.qr || []).map((t) => (typeof t === "string" ? readQr(t) : t)).filter(Boolean);
+  const qrLinks = qr.filter((q) => q.kind === "url").flatMap((q) => extractLinks(q.url)).map((l) => ({ ...l, source: "qr" }));
+  const links = [...extractLinks(p.body), ...qrLinks].map((l) => {
     const red = redirects[l.url];
     const domainInfo = rdap[l.registrable] || rdap[l.host];
     return { ...l, redirect: red || null, rdap: domainInfo || null };
@@ -670,7 +695,9 @@ export function analyze(raw, enrich = {}, opts = {}) {
         id: `link-anchorbrand-${l.host}`, category: "links",
         title: `Link text names ${l.anchorBrand.brands.join(" / ")} but goes to ${l.anchorBrand.realHost}`,
         detail: `The words on the link say ${l.anchorBrand.brands.join(" / ")}; the link itself goes to ${l.anchorBrand.realHost}. Anchor text is what a reader trusts and the href is what runs, and this link makes them disagree.`,
-        weight: WEIGHTS.anchorBrandMismatch,
+        // A news link that mentions a brand is ordinary. It matters when the
+        // message is also talking about the reader's account.
+        weight: !mailingList && ACCOUNT_TALK.test(`${p.subject}\n${bodyText.slice(0, 2000)}`) ? WEIGHTS.anchorBrandMismatch : 4,
         evidence: { kind: "url", ref: l.url, text: `shown: ${l.text.slice(0, 90)}\nreal:  ${l.anchorBrand.realHost}` },
       }));
     }
@@ -680,6 +707,32 @@ export function analyze(raw, enrich = {}, opts = {}) {
         title: `Link uses a high-abuse TLD (.${tldOf(l.host)})`,
         detail: `The link points at a .${tldOf(l.host)} domain. These TLDs are free or cheap in bulk and carry a disproportionate share of phishing; ordinary sites use them too, so this is supporting evidence rather than proof.`,
         weight: WEIGHTS.riskyTld,
+        evidence: { kind: "url", ref: l.url, text: l.host },
+      }));
+    }
+    if (l.flags.includes("app-download") || l.flags.includes("program-download")) {
+      const app = l.flags.includes("app-download");
+      findings.push(mkFinding({
+        id: `link-download-${l.host}`, category: "links",
+        title: app ? `Link downloads an Android app outside the Play Store: ${l.host}` : `Link downloads a program: ${l.host}`,
+        detail: app
+          ? "The link goes straight to an .apk file. An app installed this way skips every store check and can read SMS and OTPs, which is how fake bank, challan and scheme apps empty accounts."
+          : "The link goes straight to a file that runs when it is opened. Legitimate senders point to a download page, not to the program itself.",
+        weight: app ? WEIGHTS.appDownload : WEIGHTS.programDownload,
+        evidence: { kind: "url", ref: l.url, text: l.url.slice(0, 160) },
+      }));
+    }
+    const hosted = l.flags.includes("shared-host") && !(fromDomain && registrableDomain(fromDomain) === l.registrable);
+    if (hosted || l.flags.includes("form-page")) {
+      const form = l.flags.includes("form-page");
+      const lure = form ? FORM_LURE.test(askText) : LURE.test(`${p.subject}\n${askText}\n${l.url}`);
+      findings.push(mkFinding({
+        id: `link-${form ? "form" : "sharedhost"}-${l.host}`, category: "links",
+        title: form ? `Link opens a form anyone can make: ${l.host}` : `Link opens a page on free hosting: ${l.host}`,
+        detail: form
+          ? `Anyone can build a form on ${l.host}, and the answers go to whoever made it. ${lure ? "This message asks for account or payment details there, which no bank or employer collects through a public form." : "That is ordinary for surveys and sign-ups; never type a password or bank details into one."}`
+          : `${l.host} is a free hosting service where anyone can publish in minutes, so the address says nothing about who made the page. ${lure ? "A message about an account, a file or a payment that leads there is a common way to host a fake login page." : "Plenty of honest sites use it too, so this counts lightly."}`,
+        weight: form ? (lure ? WEIGHTS.formPageLure : WEIGHTS.formPageLink) : (lure ? WEIGHTS.sharedHostLure : WEIGHTS.sharedHostLink * pressureFactor),
         evidence: { kind: "url", ref: l.url, text: l.host },
       }));
     }
@@ -724,6 +777,29 @@ export function analyze(raw, enrich = {}, opts = {}) {
       }
     }
   }
+
+  // A brand in the subject or opening lines, account talk, and neither the sender
+  // nor any link belongs to that brand. Someone discussing the brand on a list
+  // does not write about *your* account.
+  let brandClaim = null;
+  if (!displaySpoof && !senderImpersonates && !mailingList && (fromDomain || links.length)) {
+    const opening = `${p.subject}\n${bodyText.slice(0, 500)}`;
+    const named = brandsInText(opening).filter((b) => !AMBIGUOUS_BRANDS.has(b.brand));
+    // A host that carries the brand's own name is judged by the domain rules.
+    const wears = (host, b) => String(host).split(/[.-]/).includes(b.brand);
+    const owned = named.some((b) => [fromDomain, ...links.map((l) => l.host)].some((h) => h && (isBrandDomain(h, b) || wears(h, b))));
+    if (named.length && !owned && links.length && ACCOUNT_TALK.test(opening)) {
+      brandClaim = named[0];
+      findings.push(mkFinding({
+        id: "id-brand-claim", category: "identity",
+        title: `Writes about your ${brandClaim.name} account, but nothing in it belongs to ${brandClaim.name}`,
+        detail: `The message talks about an account or order with ${brandClaim.name}, yet ${fromDomain ? `it was sent from ${fromDomain} and ` : ""}none of its links go to ${brandClaim.domains.slice(0, 2).join(" or ")}. The real company links to its own site.`,
+        weight: WEIGHTS.brandClaim,
+        evidence: { kind: "text", ref: "subject and opening", text: opening.slice(0, 160) },
+      }));
+    }
+  }
+  const riskyLink = findings.some((f) => /^link-(?:download|form|sharedhost)-/.test(f.id) && f.weight >= 20);
 
   // ---------------------------------------------------------------
   // 5. Attachments
@@ -799,24 +875,24 @@ export function analyze(raw, enrich = {}, opts = {}) {
     // Credential harvest: the message asks the reader to hand over a secret.
   // Matched by proximity (a verb within 60 characters of a secret) rather than
   // document-wide, so a newsletter mentioning "password managers" is not a hit.
-  const SECRET = "(?:password|passcode|passphrase|one[- ]time (?:code|password|pin)|otp|pin(?: number)?|cvv|cvc|card number|card details|ssn|social security|aadhaar|seed phrase|recovery phrase|security code|bank account (?:details|number)|ifsc)";
+  const SECRET = "(?:password|passcode|passphrase|one[- ]time (?:code|password|pin)|otp|\\bpin\\b|cvv|cvc|card number|card details|\\bssn\\b|social security|aadhaar|(?:net ?banking|bank) (?:user ?id|login|password)|seed phrase|recovery phrase|security code|bank account (?:details|number)|ifsc)";
   const ASK = "(?:enter|re-?enter|confirm|verify|update|provide|submit|validate|supply|reply with|sign in with|log in with|share)";
   const askForward = new RegExp(ASK + "[^.]{0,60}" + SECRET, "i");
   const askBackward = new RegExp(SECRET + "[^.]{0,40}(?:is required|needed|to continue|to proceed)", "i");
   const asksForSecret =
-    (askForward.test(bodyText) || askBackward.test(bodyText)) && !CODE_DELIVERY.test(bodyText);
+    (askForward.test(askText) || askBackward.test(askText)) && !CODE_DELIVERY.test(askText);
 
   if (asksForSecret) {
-    const term = (bodyText.match(new RegExp(SECRET, "i")) || [])[0] || "credentials";
+    const term = (askText.match(new RegExp(SECRET, "i")) || [])[0] || "credentials";
     const withLink = links.length > 0;
-    const highSensitivity = CREDENTIAL_HIGH.test(bodyText);
+    const highSensitivity = CREDENTIAL_HIGH.test(askText);
     findings.push(mkFinding({
       id: "content-credential-request", category: "content",
       title: `Message asks the reader to supply a secret (${term.toLowerCase()})`,
       detail: `The message asks the reader to enter or confirm "${term.toLowerCase()}"${withLink ? " through a link in the message" : ""}. No legitimate service asks for ${highSensitivity ? "a card number, one-time code or account credential" : "a password or one-time code"} by email; this is the payload of most credential phishing.`,
       weight: (highSensitivity ? WEIGHTS.credentialRequestHigh : WEIGHTS.credentialRequest)
         + (withLink ? WEIGHTS.credentialRequestWithLink : 0),
-      evidence: { kind: "text", ref: "body", text: (bodyText.match(new RegExp(`[^.]{0,80}${SECRET}[^.]{0,40}`, "i")) || [])[0] || term },
+      evidence: { kind: "text", ref: "body", text: (askText.match(new RegExp(`[^.]{0,80}${SECRET}[^.]{0,40}`, "i")) || [])[0] || term },
     }));
   }
 
@@ -833,7 +909,7 @@ export function analyze(raw, enrich = {}, opts = {}) {
   }
 
   // Obfuscation: text a reader cannot see, or zero-width padding.
-  const hiddenText = /font-size\s*:\s*0(?:px)?|color\s*:\s*(?:#fff(?:fff)?|white)\s*;[^>]*>|display\s*:\s*none/i.test(p.body)
+  const hiddenText = /font-size\s*:\s*0(?:px)?\s*[;"']|display\s*:\s*none/i.test(p.body)
     && bodyText.length > 40;
   if (hiddenText) {
     findings.push(mkFinding({
@@ -880,14 +956,28 @@ export function analyze(raw, enrich = {}, opts = {}) {
   const bodyFacts = analyzeContent({
     parsed: p,
     bodyText,
+    askText,
     html: p.body,
     subject: p.subject,
     fromDomain,
     attachments,
   });
 
+  for (const q of qr.filter((x) => x.kind === "upi")) {
+    const promisesMoney = /\b(?:refund|cashback|reward|prize|receive|won|credited?|claim|bonus|lottery)\b|(?:रिफंड|इनाम|कैशबैक)/i.test(`${p.subject}\n${askText}`);
+    findings.push(mkFinding({
+      id: `qr-upi-${q.mandate ? "mandate" : "pay"}`, category: "content",
+      title: q.title,
+      detail: promisesMoney
+        ? `The message promises you money, but the code takes money from you. ${q.detail}`
+        : q.detail,
+      weight: promisesMoney ? 44 : q.mandate ? 18 : 0,
+      evidence: { kind: "text", ref: "QR code", text: q.raw.slice(0, 200) },
+    }));
+  }
+
   const linkLooksBad = links.some((l) =>
-    ["homoglyph", "lookalike", "brand-domain", "brand-subdomain", "anchor-brand-mismatch", "text-mismatch", "open-redirect-param", "ip-literal"].some((f) => l.flags.includes(f))
+    ["homoglyph", "lookalike", "brand-domain", "brand-subdomain", "text-mismatch", "open-redirect-param", "ip-literal"].some((f) => l.flags.includes(f))
   );
   const moneyAsk = bodyFacts.hits.some((h) => ["walletAddress", "upiVpa", "upiCollect", "paymentAccountRequest"].includes(h.key));
 
@@ -903,6 +993,10 @@ export function analyze(raw, enrich = {}, opts = {}) {
         w = 2;
         note = " Counted low: the sender authenticated as its own domain and no link in the message looks wrong.";
       }
+    }
+    if (h.key === "formToExternalHost" && !h.meta.collects) {
+      w = 3;
+      note = " Counted low: nothing in the form asks for a password, a card or an account.";
     }
     if (h.key === "qrInBody" && !moneyAsk && !bodyFacts.facts.hasPasswordField) {
       w = 4;
@@ -1007,6 +1101,7 @@ export function analyze(raw, enrich = {}, opts = {}) {
   if (opts.history && p.from?.address) {
     history = evaluateHistory(opts.history, {
       fromAddress: p.from.address,
+      fromName: p.from.display,
       fromDomain,
       linkDomains: [...new Set(links.map((l) => l.registrable).filter(Boolean))],
       pressureCount: pressureHits.length + threatHits.length,
@@ -1040,7 +1135,7 @@ export function analyze(raw, enrich = {}, opts = {}) {
   // Unauthenticated *and* diverting replies is a combination, not two separate
   // oddities: it is the shape of a sender who cannot authenticate and does not
   // want the answer to come back to the address they used.
-  if (!authByMethod.spf && !authByMethod.dkim && !authByMethod.dmarc && fromDomain && replyDomain
+  if (!authByMethod.spf && !authByMethod.dkim && !authByMethod.dmarc && fromDomain && replyDomain && !mailingList
       && registrableDomain(fromDomain) !== registrableDomain(replyDomain)) {
     findings.push(mkFinding({
       id: "content-unauth-diverted", category: "identity",
@@ -1057,13 +1152,17 @@ export function analyze(raw, enrich = {}, opts = {}) {
   // Phishing asks for a secret; a scam asks for money, a payment or a decision.
   // The category is named so the report can say what kind of message this is,
   // with the lines that triggered it, rather than only "suspicious".
-  const scam = detectScams({ subject: p.subject, bodyText });
+  const scam = detectScams({ subject: p.subject, bodyText: askText });
   if (scam.primary) {
     const p0 = scam.primary;
     // A decisive single hit (a fee to join, a request to approve a UPI collect,
     // a demand for crypto) makes the category conclusive on its own.
     const decisive = p0.hits.some((h) => h.weight >= 12);
-    const weight = decisive
+    // One ordinary-looking phrase is a reason to look twice, not a verdict.
+    const lone = p0.hits.length === 1 && p0.hits[0].weight < 13;
+    const weight = lone
+      ? 20
+      : decisive
       ? Math.max(34, Math.min(40, Math.round(p0.score * 0.7)))
       : Math.max(22, Math.min(34, Math.round(p0.score * 0.7)));
     findings.push(mkFinding({
@@ -1093,12 +1192,20 @@ export function analyze(raw, enrich = {}, opts = {}) {
   // external origin. In those cases the authentication only proves the sender
   // controls *some* domain, which is not in question.
   const decisiveContent = bodyFacts.hits.some((h) =>
-    ["passwordField", "formToExternalHost", "walletAddress", "upiCollect"].includes(h.key)
-  );
+    ["passwordField", "walletAddress", "upiCollect"].includes(h.key) || (h.key === "formToExternalHost" && h.meta.collects)
+  ) || (becHits.length > 0 && isFreeMail(fromDomain));
   const listedIndicator = reputation.hits.length > 0;
   const identityContradicted =
     senderImpersonates || displaySpoof || freeMailClaim || asksForSecret || decisiveContent ||
-    listedIndicator || linkLooksBad || (privateHops.length > 0 && hops.length > 1);
+    listedIndicator || linkLooksBad || Boolean(scam.primary) || riskyLink || Boolean(brandClaim);
+  // Passing SPF, DKIM and DMARC proves who controls the domain, and anyone can
+  // set that up for a domain bought this morning. It earns full credit only when
+  // the domain belongs to an organisation this engine knows.
+  if (!identityContradicted && !brandForHost(fromDomain) && !isBankIn(fromDomain)) {
+    for (const f of creditFindings) {
+      if (f.weight < 0) f.weight = Math.round(f.weight * 4) / 10;
+    }
+  }
   if (identityContradicted) {
     for (const f of creditFindings) {
       if (f.weight < 0) {
@@ -1106,6 +1213,25 @@ export function analyze(raw, enrich = {}, opts = {}) {
         f.detail += " Not counted here: the message contradicts the identity it claims, so authenticating its own domain proves nothing.";
       }
     }
+  }
+
+  // How a message travelled is context. Forwarding, company relays, slow queues
+  // and old clocks are all normal, so the chain as a whole is capped: it can
+  // support a verdict and never make one.
+  const chain = findings.filter((f) => f.category === "transport" && f.weight > 0);
+  const chainTotal = chain.reduce((sum, f) => sum + f.weight, 0);
+  const chainCap = allPass || mailingList ? WEIGHTS.transportCap / 2 : WEIGHTS.transportCap;
+  if (chainTotal > chainCap) {
+    for (const f of chain) f.weight = Math.round((f.weight * chainCap * 10) / chainTotal) / 10;
+  }
+
+  // One problem repeated across thirty links is still one problem.
+  const seenKinds = {};
+  for (const f of findings) {
+    if (f.category !== "links" || f.weight <= 0) continue;
+    const kind = f.id.split("-")[1];
+    seenKinds[kind] = (seenKinds[kind] || 0) + 1;
+    if (seenKinds[kind] > 2) f.weight = 0;
   }
 
   const positive = findings.filter((f) => f.weight > 0).reduce((s, f) => s + f.weight, 0);
@@ -1158,6 +1284,7 @@ export function analyze(raw, enrich = {}, opts = {}) {
     },
     links,
     attachments,
+    qr,
     pressureHits,
     headers: p.headers.map((h) => ({ name: h.rawName, value: h.value, line: h.line, raw: h.rawLines.map((l) => l.text).join("\n") })),
   };

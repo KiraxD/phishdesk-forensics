@@ -32,15 +32,16 @@ false display name, a bad link, a password form, a listed indicator) — see
 
 | Signal key | Weight | Finding id |
 | --- | --- | --- |
-| `returnPathMismatch` | +12 | `id-returnpath-mismatch` |
+| `returnPathMismatch` | +6 | `id-returnpath-mismatch` |
 | `replyToMismatch` | +11 | `id-replyto-mismatch` |
 | `displayNameBrandSpoof` | +18 | `id-displayname-spoof` |
 | `fromDisplayLooksLikeAddress` | +14 | `id-displayname-fakeaddr` |
 | `senderBrandImpersonation` | +30 | `id-sender-brand` |
 | `dkimDomainMismatch` | +10 | `id-dkim-domain` |
-| `messageIdDomainMismatch` | +4 | `id-messageid-domain` |
+| `messageIdDomainMismatch` | +1 | `id-messageid-domain` |
 | `freeMailBrandClaim` | +14 | `id-freemail-claim` |
 | `senderDomainFresh` | +22 | `id-sender-domain-fresh` |
+| `brandClaim` | +16 | `id-brand-claim` |
 | `senderDomainShape` | +6 | `id-sender-domain-shape` |
 | `senderRiskyTld` | +8 | `id-sender-domain-tld` |
 | `returnPathAligned` | -4 | `id-returnpath-aligned` |
@@ -52,6 +53,12 @@ false display name, a bad link, a password form, a listed indicator) — see
 | `lookalikeLink` | +26 | `link-lookalike-${l.host}` |
 | `brandDomainLink` | +22 | `link-branddomain-${l.host}` |
 | `brandSubdomain` | +28 | `link-brandsub-<host>` |
+| `sharedHostLink` | +12 | `link-sharedhost-<host>` |
+| `sharedHostLure` | +24 | `link-sharedhost-<host>` (account, file or payment wording) |
+| `formPageLink` | +4 | `link-form-<host>` |
+| `formPageLure` | +26 | `link-form-<host>` (asks for account or payment details) |
+| `appDownload` | +30 | `link-download-<host>` (.apk) |
+| `programDownload` | +24 | `link-download-<host>` |
 | `homoglyphLink` | +26 | `link-homoglyph-${l.host}` |
 | `punycodeLink` | +18 | `link-puny-${l.host}` |
 | `ipLiteralLink` | +20 | `link-ip-${l.host}` |
@@ -109,7 +116,7 @@ false display name, a bad link, a password form, a listed indicator) — see
 | `exclamationRun` | +3 | `content-exclamationRun` |
 | `brandCasingAnomaly` | +6 | `content-brandCasingAnomaly` |
 | `spacedLetters` | +4 | `content-spacedLetters` |
-| `hiddenText` | +8 | `content-hidden-text` |
+| `hiddenText` | +3 | `content-hidden-text` |
 | `obfuscatedBody` | +9 | `content-zero-width` |
 
 ### Encoding and characters
@@ -125,15 +132,16 @@ false display name, a bad link, a password form, a listed indicator) — see
 
 | Signal key | Weight | Finding id |
 | --- | --- | --- |
-| `privateHop` | +7 | `transport-private-hop` |
-| `receivedFromMismatch` | +5 | `transport-from-mismatch` |
-| `receivedSingleHop` | +4 | `transport-receivedSingleHop` |
-| `receivedTimeGap` | +8 | `transport-receivedTimeGap` |
-| `receivedDateInversion` | +12 | `transport-receivedDateInversion` |
-| `dateHeaderSkew` | +7 | `transport-dateHeaderSkew` |
-| `internalRelayName` | +7 | `transport-internalRelayName` |
-| `hostingSendingIp` | +4 | `transport-hostingSendingIp` |
-| `residentialSendingIp` | +9 | `transport-residentialSendingIp` |
+| `privateHop` | +2 | `transport-private-hop` |
+| `receivedFromMismatch` | +2 | `transport-from-mismatch` |
+| `transportCap` | +10 | the most the whole Received chain can add (half for lists and authenticated mail) |
+| `receivedSingleHop` | +2 | `transport-receivedSingleHop` |
+| `receivedTimeGap` | +3 | `transport-receivedTimeGap` |
+| `receivedDateInversion` | +5 | `transport-receivedDateInversion` |
+| `dateHeaderSkew` | +4 | `transport-dateHeaderSkew` |
+| `internalRelayName` | +2 | `transport-internalRelayName` |
+| `hostingSendingIp` | +3 | `transport-hostingSendingIp` |
+| `residentialSendingIp` | +6 | `transport-residentialSendingIp` |
 
 ### Bundled indicator list
 
@@ -152,7 +160,7 @@ false display name, a bad link, a password form, a listed indicator) — see
 | Signal key | Weight | Finding id |
 | --- | --- | --- |
 | `firstContact` | +2 | `history-firstContact` |
-| `senderDomainChanged` | +18 | `history-senderDomainChanged` |
+| `senderDomainChanged` | +12 | `history-senderDomainChanged` |
 | `toneShift` | +8 | `history-toneShift` |
 | `firstMoneyRequest` | +10 | `history-firstMoneyRequest` |
 | `newLinkDomain` | +9 | `history-newLinkDomain` |
@@ -163,13 +171,23 @@ false display name, a bad link, a password form, a listed indicator) — see
 | --- | --- | --- |
 | `bulkSender` | -6 | `context-bulk` |
 
-## Context rules that keep the false positives at zero
+## Context rules that keep false positives down
 
 These are not weights; they are the conditions under which a weight is applied at
 all. Each exists because a real legitimate message would otherwise trip it.
 
 - **Authentication credit is withdrawn, not ignored.** SPF/DKIM/DMARC passing on a
   domain that is impersonating a brand proves the sender controls *some* domain.
+- **Passing authentication earns full credit only for a known organisation.** Anyone
+  can set up SPF, DKIM and DMARC for a domain bought this morning, so an unknown
+  domain gets 40% of the credit.
+- **The route is context, not proof.** Company relays, forwarding and slow queues
+  look odd and are normal, so the Received chain is capped as a group.
+- **Safety advice is not an ask.** "Never share your OTP" is removed before the
+  rules look for requests. "If you do not share the OTP…" is kept: it is a threat.
+- **`.bank.in` is a real bank.** RBI moved banks there and only regulated banks can
+  register in it.
+- **The same kind of link finding counts twice at most**, however many links repeat it.
 - **A hosting IP only counts when the sender did not authenticate.** Every bulk
   sender uses a hosting range; when SPF, DKIM and DMARC pass for the domain the
   message claims, the IP is authorised and the finding is dropped.

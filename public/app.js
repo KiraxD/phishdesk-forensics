@@ -8,11 +8,13 @@
 
 import { analyze } from "/core/analyzer.js";
 import { parseEmail } from "/core/parser.js";
-import { updateRecord, senderKey } from "/core/history.js";
+import { updateRecord, senderKey, findPrior } from "/core/history.js";
+import { extractImages } from "/core/mime.js";
 import { narrate } from "/core/summary.js";
 import { SAMPLES, getSample } from "/core/samples.js";
 import { buildIOCs, iocsToCsv } from "/core/ioc.js";
 import * as M from "/motion.js";
+import { readPicture, qrInImages, paidHtml, wirePaid, drawCard } from "/features.js";
 
 const root = document.getElementById("root");
 const toastEl = document.getElementById("toast");
@@ -47,11 +49,6 @@ function senderStore() {
 function senderSave(map) {
   try { localStorage.setItem(SENDER_KEY, JSON.stringify(map)); } catch {}
 }
-function senderGet(address) {
-  const key = senderKey(address);
-  if (!key) return null;
-  return senderStore()[key] || null;
-}
 function newLocalId() {
   return (crypto.randomUUID && crypto.randomUUID()) || `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -83,6 +80,7 @@ const I = {
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>',
   share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v7a1 1 0 001 1h14a1 1 0 001-1v-7"/><path d="M12 15V4M8.5 7.5L12 4l3.5 3.5"/></svg>',
   mail: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M4 7l8 6 8-6"/></svg>',
+  image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V6a2 2 0 012-2h3M15 4h3a2 2 0 012 2v3M20 15v3a2 2 0 01-2 2h-3M9 20H6a2 2 0 01-2-2v-3"/><path d="M8 10h8M8 14h5"/></svg>',
   link: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 15l6-6"/><path d="M11 6l1-1a4 4 0 015.6 5.6l-2 2"/><path d="M13 18l-1 1A4 4 0 016.4 13.4l2-2"/></svg>',
 };
 
@@ -178,6 +176,7 @@ async function render() {
   state.direction = direction;
 
   if (inner === "/share") return renderShared();
+  if (inner === "/paid") return renderPaid();
 
   const reportMatch = inner.match(/^\/r\/(.+)$/);
   if (reportMatch) return renderReport(reportMatch[1]);
@@ -201,7 +200,7 @@ async function render() {
   else if (active === "history") renderHistory();
 }
 
-function analyzeLocal(raw) {
+function analyzeLocal(raw, { qr = [] } = {}) {
   // Runs entirely in this page: no request, no upload.
   // The From address has to be read before the analysis so the sender's own
   // history can go in as evidence; parsing twice is cheap and keeps the engine's
@@ -210,10 +209,10 @@ function analyzeLocal(raw) {
   let parsed = null;
   try {
     parsed = parseEmail(raw);
-    prior = senderGet(parsed.from?.address);
+    prior = findPrior(senderStore(), parsed.from?.address, parsed.from?.display);
   } catch { /* a message that will not parse still gets analysed below */ }
 
-  const result = analyze(raw, {}, prior ? { history: prior } : {});
+  const result = analyze(raw, {}, { qr, ...(prior ? { history: prior } : {}) });
   result.summary = narrate(result);
 
   // Fold this message into the sender's record for next time.
@@ -225,8 +224,9 @@ function analyzeLocal(raw) {
       const moneyRequest = (result.findings || []).some((f) =>
         ["content-walletAddress", "content-upiVpa", "content-upiCollect", "content-paymentAccountRequest", "content-bec"].includes(f.id)
       );
-      store[key] = updateRecord(store[key] || prior, {
+      store[key] = updateRecord(store[key] || null, {
         fromAddress: parsed?.from?.address,
+        fromName: parsed?.from?.display,
         fromDomain: parsed?.from?.domain,
         linkDomains,
         pressureCount: (result.pressureHits || []).length,
@@ -266,28 +266,33 @@ function mdToHtml(md) {
   return html;
 }
 
+const upiOnly = (res) => res.verdict === "clean" && (res.qr || []).find((q) => q.kind === "upi");
+
 function verdictLabel(v, res) {
+  if (res && upiOnly(res)) return "This QR asks you to pay";
   if (res && res.scam && res.scam.primary) {
     return v === "phishing" ? "Likely scam" : "Possible scam";
   }
   return v === "phishing" ? "Likely phishing" : v === "suspicious" ? "Suspicious" : "Looks clean";
 }
 
+// The bar is the score itself, so its bands end where the verdict changes.
+const lo = -40, hi = 120, SUSPICIOUS_AT = 18, PHISHING_AT = 40;
+const share = (a, b) => ((b - a) / (hi - lo)) * 100;
+const SCALE = [["clean", share(lo, SUSPICIOUS_AT)], ["susp", share(SUSPICIOUS_AT, PHISHING_AT)], ["phish", share(PHISHING_AT, hi)]];
+
 function heroBlock(res) {
   const v = res.verdict;
-  const lo = -40, hi = 120;
   const pos = Math.max(2, Math.min(98, ((res.score - lo) / (hi - lo)) * 100));
   return `<div class="hero">
     <div class="hero-num"><span class="num-roll" data-roll="confidence">0</span><span class="pct">%</span></div>
     <div class="hero-conf">confidence</div>
-    <div class="hero-label ${v}">${verdictLabel(v, res)}</div>
+    <div class="hero-label ${upiOnly(res) ? "suspicious" : v}">${verdictLabel(v, res)}</div>
     ${res.scam && res.scam.primary ? `<div class="hero-cat">${esc(res.scam.primary.name)}</div>` : ""}
     <div class="hero-sub">Weighted score <span class="num-roll" data-roll="score">0</span> · ${res.findings.length} signals examined</div>
     <div class="scale">
       <div class="scale-track">
-        <div class="scale-seg clean" style="width:36%"></div>
-        <div class="scale-seg susp" style="width:25%"></div>
-        <div class="scale-seg phish" style="width:39%"></div>
+        ${SCALE.map(([cls, w]) => `<div class="scale-seg ${cls}" style="width:${w}%"></div>`).join("")}
         <div class="scale-dot" style="left:${pos.toFixed(1)}%"></div>
       </div>
       <div class="scale-labels"><span>Clean</span><span>Suspicious</span><span>Phishing</span></div>
@@ -448,6 +453,10 @@ function linkItemHtml(l) {
     "ip-literal": ["risk", "IP-literal host"], "text-mismatch": ["risk", "Text ≠ destination"],
     "shortener": ["warn", "URL shortener"],
     "homoglyph": ["risk", "Homoglyph domain"],
+    "brand-domain": ["risk", "Brand name, not the brand"], "brand-subdomain": ["risk", "Brand as a subdomain"],
+    "anchor-brand-mismatch": ["warn", "Text names another brand"], "open-redirect-param": ["warn", "Hides its destination"],
+    "shared-host": ["warn", "Free hosting"], "form-page": ["warn", "Public form"],
+    "app-download": ["risk", "Installs an app"], "program-download": ["risk", "Downloads a program"],
   };
   const tags = l.flags.length
     ? l.flags.map((f) => { const [c, t] = labels[f] || ["", f]; return `<span class="tag ${c}">${esc(t)}</span>`; }).join("")
@@ -506,30 +515,27 @@ function renderIntake() {
   paint("intake", `
     <p class="eyebrow">Forensic intake</p>
     <h1 class="title">Read a suspect message like an analyst.</h1>
-    <p class="subtitle">Paste a raw email, drop an <code>.eml</code>, or try a sample. You get an explainable verdict: the scam or phishing pattern it matches, the exact lines that triggered it, and the safe next step.</p>
+    <p class="subtitle">Paste a message, pick a screenshot, or open an <code>.eml</code>. You get the scam it matches, the exact lines that gave it away, and what to do next.</p>
 
     <div class="intake-2col">
       <div class="card stack">
-        <h2 class="sec">Paste the raw email</h2>
-        <textarea class="field" id="raw" placeholder="Return-Path: <...>
-Received: from ...
-Authentication-Results: ...
-From: ...
-Subject: ...
-
-(message body)"></textarea>
+        <h2 class="sec">Paste the message</h2>
+        <textarea class="field" id="raw" placeholder="Paste an SMS, a WhatsApp message or a raw email with its headers">${esc(state.draft || "")}</textarea>
         <div class="row">
           <button class="btn primary grow" id="analyzeBtn">${I.search}<span>Analyze</span></button>
           <button class="btn" id="clearBtn">Clear</button>
         </div>
+        <button class="btn block" id="picBtn">${I.image}<span>Check a screenshot or QR code</span></button>
+        <input type="file" id="pic" accept="image/*" hidden />
         <label class="drop" id="drop" for="file">
           <span class="di">${I.upload}</span>
-          <span><strong>Drop a .eml file</strong> or tap to browse</span>
+          <span><strong>Open an .eml file</strong> or drop a file or picture here</span>
           <input type="file" id="file" accept=".eml,.txt,message/rfc822,text/plain" hidden />
         </label>
       </div>
 
       <div>
+        <button class="paid-link" data-go="/paid"><b>Already paid or shared an OTP?</b><span>Open the emergency steps</span></button>
         <div class="card">
           <h2 class="sec" style="margin-bottom:6px">Try a sample</h2>
           <div class="samples" id="samples"><p class="tiny" style="padding:12px 0">Loading…</p></div>
@@ -537,7 +543,7 @@ Subject: ...
         <div class="card flat">
           <h2 class="sec" style="margin-bottom:12px">How the verdict works</h2>
           <p class="note">Authentication (SPF, DKIM, DMARC), sender and reply-path alignment, lookalike domains, link structure, domain age, attachment types and pressure language each carry a fixed weight. The weights sum to a score that maps to clean, suspicious, or phishing — and every finding links back to its source.</p>
-          <p class="note">No email is ever sent and no address in the message is contacted. Only links found in the message are checked, with a short timeout, and the samples use <code>.example</code> domains so nothing real is touched.</p>
+          <p class="note">Messages and pictures are read on this device. Nothing is uploaded, and no link or address in the message is contacted.</p>
         </div>
       </div>
     </div>
@@ -552,7 +558,16 @@ Subject: ...
   fileEl.addEventListener("change", () => { if (fileEl.files[0]) readFile(fileEl.files[0], rawEl); });
   ["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("drag"); }));
   ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("drag"); }));
-  drop.addEventListener("drop", (e) => { const f = e.dataTransfer.files[0]; if (f) readFile(f, rawEl); });
+  const take = (f) => (/^image\//.test(f.type) ? runPicture(f) : readFile(f, rawEl));
+  drop.addEventListener("drop", (e) => { const f = e.dataTransfer.files[0]; if (f) take(f); });
+  const pic = document.getElementById("pic");
+  document.getElementById("picBtn").addEventListener("click", () => pic.click());
+  pic.addEventListener("change", () => { if (pic.files[0]) runPicture(pic.files[0]); });
+  rawEl.addEventListener("paste", (e) => {
+    const img = [...(e.clipboardData?.files || [])].find((f) => /^image\//.test(f.type));
+    if (img) { e.preventDefault(); runPicture(img); }
+  });
+  state.draft = "";
 
   loadSamples();
 }
@@ -584,6 +599,45 @@ async function loadSamples() {
   }
 }
 
+/** A line worth showing as a title: words, not a phone number or a clock. */
+function firstWords(text) {
+  return (String(text || "").split("\n").find((l) => (l.match(/[\p{L}\p{M}]{2,}/gu) || []).length >= 3) || "").trim().slice(0, 80);
+}
+
+function keep(rep) {
+  // A pasted SMS has no subject, so its first line names it in History.
+  if (!rep.title && /^\((?:message|no subject)\)$/.test(rep.result.parsed?.subject || "")) rep.title = firstWords(rep.source) || "Pasted message";
+  delete rep.source;
+  historySave(rep);
+  state.report = rep;
+  sessionStorage.setItem("pfd:lastId", rep.id);
+}
+
+// A picture: read its QR code and words here, then judge them like any message.
+async function runPicture(file) {
+  paint("intake", `<div class="card"><div class="loader"><div class="spinner"></div><div class="l-step" id="picStep" role="status">Opening the picture…</div><div class="l-sub">The first time also downloads the text reader, about 9 MB. Your picture stays on this device.</div></div></div>`);
+  const step = (t) => { const el = document.getElementById("picStep"); if (el) el.textContent = t; };
+  let got;
+  try {
+    got = await readPicture(file, step);
+  } catch (e) {
+    go("/", true);
+    return toast(e.message);
+  }
+  if (!got.text && !got.qr.length) {
+    go("/", true);
+    return toast("No text or QR code found. Try a sharper or closer picture.");
+  }
+  const raw = `From: (screenshot)\nSubject: (screenshot)\n\n${got.text}`;
+  const result = analyzeLocal(raw, { qr: got.qr });
+  keep({
+    id: newLocalId(), createdAt: new Date().toISOString(), label: "picture", enriched: false, result,
+    title: firstWords(got.text) || result.qr[0]?.title || "Screenshot",
+    from: got.text ? "Screenshot" : "QR code", readText: got.text, textFailed: got.failed,
+  });
+  go("/verdict");
+}
+
 async function runAnalyze(raw) {
   raw = (raw || "").trim();
   if (!raw) return toast("Paste an email first");
@@ -597,17 +651,24 @@ async function runAnalyze(raw) {
 
   let rep;
   try {
-    const result = analyzeLocal(raw);
-    rep = { id: newLocalId(), createdAt: new Date().toISOString(), label: "local", enriched: false, result };
+    // Codes hidden in attached pictures. Most messages have none, and then this
+    // costs nothing.
+    let qr = [];
+    try {
+      const mail = parseEmail(raw);
+      const h = (n) => mail.helpers.first(n)?.value || "";
+      const images = extractImages({ "content-type": h("content-type"), "content-transfer-encoding": h("content-transfer-encoding") }, mail.rawBody);
+      if (images.length) qr = await qrInImages(images);
+    } catch { /* the words are still checked */ }
+    const result = analyzeLocal(raw, { qr });
+    rep = { id: newLocalId(), createdAt: new Date().toISOString(), label: "local", enriched: false, result, source: raw.slice(0, 2000) };
   } catch (e) {
     M.resetButtonProgress(btn);
     toast(e.message);
     return render();
   }
 
-  historySave(rep);
-  state.report = rep;
-  sessionStorage.setItem("pfd:lastId", rep.id);
+  keep(rep);
 
   // Done: the button draws its check while the real screen paints underneath
   // the skeleton, which crossfades out over 200ms.
@@ -679,8 +740,8 @@ function wireFindingSheets(res) {
 }
 
 function wireVerdictMotion(rep, res) {
-  M.rollNumber(document.querySelector('[data-roll="confidence"]'), lastNums.confidence ?? 0, res.confidence, { detents: [36, 61] });
-  M.rollNumber(document.querySelector('[data-roll="score"]'), lastNums.score ?? 0, res.score);
+  M.rollNumber(document.querySelector('[data-roll="confidence"]'), lastNums.confidence ?? 0, res.confidence);
+  M.rollNumber(document.querySelector('[data-roll="score"]'), lastNums.score ?? 0, res.score, { detents: [SUSPICIOUS_AT, PHISHING_AT] });
   lastNums.confidence = res.confidence;
   lastNums.score = res.score;
   M.tilt(document.querySelector(".hero-card"));
@@ -708,13 +769,73 @@ function wireVerdictMotion(rep, res) {
   wireFindingSheets(res);
 }
 
+function qrCard(res) {
+  if (!(res.qr || []).length) return "";
+  return res.qr.map((q) => `<div class="card qr-card">
+    <h2 class="sec">QR code</h2>
+    <p class="qr-title">${esc(q.title)}</p>
+    <p class="note">${esc(q.detail)}</p>
+    ${q.note ? `<p class="note">Note on the payment: “${esc(q.note)}”</p>` : ""}
+  </div>`).join("");
+}
+
+function readTextCard(rep) {
+  if (rep.textFailed) return `<div class="card"><h2 class="sec">Text not checked</h2><p class="note">Only the QR code was read, because the text reader could not load. Check your connection and try the picture again.</p></div>`;
+  if (!rep.readText) return "";
+  return `<div class="card">
+    <h2 class="sec">Text read from your picture</h2>
+    <pre class="read-text">${esc(rep.readText)}</pre>
+    <div class="row"><button class="btn" id="fixText">Fix the text and check again</button></div>
+  </div>`;
+}
+
+function familyCard() {
+  return `<div class="card">
+    <h2 class="sec">Warn your family</h2>
+    <p class="note form-note">Makes a picture with the verdict and what to do. It contains nothing from the message itself.</p>
+    <div class="row">
+      <button class="btn primary grow" data-card="en">Share in English</button>
+      <button class="btn grow" data-card="hi" lang="hi">हिंदी में भेजें</button>
+    </div>
+  </div>`;
+}
+
+async function shareCard(res, lang) {
+  try {
+    const blob = await drawCard(res, lang);
+    const file = new File([blob], "phishdesk-warning.png", { type: "image/png" });
+    if (navigator.canShare?.({ files: [file] })) return await navigator.share({ files: [file] });
+    download(file.name, blob, "image/png");
+    toast("Picture saved");
+  } catch (e) {
+    if (e.name !== "AbortError") toast(e.message || "The card could not be shared.");
+  }
+}
+
+// ---------- I already paid ----------
+function renderPaid() {
+  const q = new URLSearchParams(location.search);
+  const draw = (which) => {
+    if (!state.report) { try { loadReport(sessionStorage.getItem("pfd:lastId")); } catch { /* none yet */ } }
+    // Only a message that looked wrong should fill in somebody's complaint.
+    const rep = state.report && state.report.result.verdict !== "clean" ? state.report : null;
+    paint("", paidHtml(esc, which, rep));
+    wirePaid(root, rep, { toast, onCase: draw });
+  };
+  draw(q.get("case") || "paid");
+}
+
 // ---------- Verdict ----------
 function renderVerdict() {
   const rep = state.report, res = rep.result;
   paint("verdict", `
     <div class="card hero-card">${heroBlock(res)}</div>
-    ${yourCallCard(rep, res)}
+    ${qrCard(res)}
     ${scamCard(res)}
+    ${res.verdict === "clean" && !upiOnly(res) ? "" : `<button class="paid-link" data-go="/paid"><b>Already paid or shared an OTP?</b><span>Open the emergency steps</span></button>`}
+    ${familyCard()}
+    ${readTextCard(rep)}
+    ${yourCallCard(rep, res)}
     ${summaryCard(res)}
     ${signalsCard(res)}
     <div class="card">
@@ -729,7 +850,7 @@ function renderVerdict() {
     ${evidenceCard(res)}
     ${exportCard(rep)}
     <div class="card">
-      <h2 class="sec" style="margin-bottom:6px">Share this report</h2>
+      <h2 class="sec" style="margin-bottom:6px">Link to this report</h2>
       <p class="note" style="margin-bottom:14px">Reports stay in this browser. The link opens this report on this device; it is not uploaded anywhere.</p>
       <div class="row">
         <button class="btn primary grow" id="shareBtn">${I.share}<span>Copy link</span></button>
@@ -745,6 +866,8 @@ function renderVerdict() {
     } catch { try { await navigator.clipboard.writeText(url); toast("Link copied"); } catch { toast(url); } }
   });
 
+  root.querySelectorAll("[data-card]").forEach((b) => b.addEventListener("click", () => shareCard(res, b.dataset.card)));
+  document.getElementById("fixText")?.addEventListener("click", () => { state.draft = rep.readText; go("/"); });
   wireVerdictMotion(rep, res);
 }
 
@@ -800,7 +923,7 @@ function renderLinks() {
   paint("links", `
     <p class="eyebrow">Extracted artifacts</p>
     <h1 class="title">Links &amp; attachments</h1>
-    <p class="subtitle">Each URL is classified for structural risk; those that resolve are followed through their redirects and aged by registration date.</p>
+    <p class="subtitle">Each URL is classified for structural risk; nothing is opened or contacted.</p>
 
     <div class="card">
       <div class="sec-row"><h2 class="sec">Links</h2><span class="sec-count">${links.length}</span></div>
@@ -817,7 +940,11 @@ function renderLinks() {
 async function renderHistory() {
   paint("history", `<p class="eyebrow">Saved analyses</p><h1 class="title">History</h1><div class="card"><p class="tiny">Loading…</p></div>`);
   const hist = historyList();
-  const rows = hist.map((h) => `
+  const rows = hist.map((rep) => {
+    const res = rep.result || {};
+    return { id: rep.id, createdAt: rep.createdAt, verdict: res.verdict || "suspicious", confidence: res.confidence ?? 0,
+      subject: rep.title || res.parsed?.subject || "(no subject)", from: res.parsed?.from?.address || rep.from || "Pasted message" };
+  }).map((h) => `
     <button class="hist-item" data-hid="${esc(h.id)}">
       <span class="hist-dot ${h.verdict}"></span>
       <span class="hist-body"><span class="hist-subj">${esc(h.subject)}</span><span class="hist-meta">${esc(h.from)} · ${fmtDate(h.createdAt)}</span></span>
@@ -841,9 +968,9 @@ async function renderHistory() {
     const res = rec.result || {};
     M.openSheet({
       fromEl: el,
-      titleHtml: esc(rec.subject || res.parsed?.subject || "Saved analysis"),
-      html: `<div class="sheet-meta">${esc(rec.verdict || res.verdict || "")} · ${rec.confidence ?? res.confidence ?? ""}% · ${esc(fmtDate(rec.createdAt))}</div>
-        <p class="sheet-detail">${esc(rec.from || res.parsed?.from?.address || "sender not recorded")}</p>
+      titleHtml: esc(rec.title || res.parsed?.subject || "Saved analysis"),
+      html: `<div class="sheet-meta">${esc(res.verdict || "")} · ${res.confidence ?? ""}% · ${esc(fmtDate(rec.createdAt))}</div>
+        <p class="sheet-detail">${esc(res.parsed?.from?.address || rec.from || "Pasted message")}</p>
         <div class="row"><button class="btn primary grow" id="openHistReport"><span>Open the full report</span></button></div>`,
       onMount: (sheet) => {
         sheet.querySelector("#openHistReport").addEventListener("click", () => {
@@ -865,14 +992,29 @@ async function renderHistory() {
 }
 
 // ---------- Shared-from-another-app (Web Share Target) ----------
-// Android sends the share here as ?title=&text=&url=. There are no headers to
-// read, so this goes through the same quick analysis the extension uses.
-async function renderShared() {
+// Android posts the share to /share. The service worker parks it on this device
+// and the page reads it once. Older installs still send it in the address.
+async function takeShared() {
   const q = new URLSearchParams(location.search);
-  const title = (q.get("title") || "").trim();
-  const text = (q.get("text") || "").trim();
-  const url = (q.get("url") || "").trim();
-  const content = [text, url].filter(Boolean).join("\n").trim();
+  const words = { title: q.get("title") || "", text: q.get("text") || "", url: q.get("url") || "" };
+  try {
+    const cache = await caches.open("pfd-shared");
+    const w = await cache.match("/shared/words");
+    const img = await cache.match("/shared/image");
+    if (w) Object.assign(words, await w.json());
+    const image = img ? await img.blob() : null;
+    await caches.delete("pfd-shared");
+    return { ...words, image };
+  } catch {
+    return { ...words, image: null };
+  }
+}
+
+async function renderShared() {
+  const { title: t0, text: x0, url: u0, image } = await takeShared();
+  if (image) return runPicture(image);
+  const title = t0.trim();
+  const content = [x0.trim(), u0.trim()].filter(Boolean).join("\n");
 
   if (!content && !title) {
     toast("Nothing was shared");
@@ -885,9 +1027,7 @@ async function renderShared() {
     const raw = `From: (shared message)\nSubject: ${title || "(no subject)"}\n\n${content}`;
     const result = analyzeLocal(raw);
     const rep = { id: newLocalId(), createdAt: new Date().toISOString(), label: "share", enriched: false, result };
-    historySave(rep);
-    state.report = rep;
-    sessionStorage.setItem("pfd:lastId", rep.id);
+    keep(rep);
     history.replaceState({}, "", "/verdict");
     return render();
   } catch (e) {

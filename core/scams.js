@@ -14,6 +14,10 @@
 // fires when it has enough independent evidence, so a legitimate receipt that
 // mentions "refund" once does not become a scam.
 
+// Friends ask each other to accept a payment request all the time. It is a scam
+// when approving is sold as a way to *get* money or to keep an account.
+const MONEY_IN = /\b(?:refund|cashback|reversal|reward|prize|receive|credited?|collect|kyc|blocked|suspended|bonus)\b/i;
+
 const CATEGORIES = [
   {
     key: "job",
@@ -25,7 +29,11 @@ const CATEGORIES = [
       { re: /\b(?:work from home|work-from-home|data entry|part[- ]time job|typing job|copy paste job)\b/i, label: "work-from-home job pitch", w: 7 },
       { re: /\bearn\s*(?:up to\s*)?(?:₹|rs\.?|inr)\s*[\d,]{3,}\s*(?:per|\/)\s*(?:day|week|month)\b/i, label: "daily/monthly earning promise", w: 9 },
       { re: /\b(?:no experience|fresher[s]? welcome|any graduate|10th pass|12th pass)\b/i, label: "no-experience pitch", w: 5 },
-      { re: /\b(?:registration|joining|training|security|verification)\s*(?:fee|charge|deposit)\b/i, label: "fee to join", w: 12 },
+      { re: /\b(?:ghar baithe|ghar se kaam|roz(?:ana)?)\b[^.]{0,40}\b(?:kama\w*|paise|rs|\u20b9)/i, label: "ghar baithe kamao pitch", w: 10 },
+      { re: /(?:घर बैठे)[^।]{0,40}(?:कमा|पैसे)/i, label: "ghar baithe kamao pitch", w: 10 },
+      { re: /\b(?:like|rate|review|subscribe)\b[^.]{0,30}\b(?:youtube|videos?|hotels?|google maps|restaurants?)\b[^.]{0,60}\b(?:earn|paid|\u20b9|rs|per (?:like|task|review))/i, label: "paid to like or rate", w: 12 },
+      { re: /\b(?:prepaid|telegram|daily|merchant) tasks?\b/i, label: "task job", w: 8 },
+      { re: /\b(?:registration|joining|training|security|verification)\s*(?:fee|charge|deposit)\b/i, label: "fee to join", w: 12, needs: /\b(?:jobs?|intern(?:ship)?|hir(?:e|ing)|offer letter|salary|stipend|work from home|data entry|recruit\w*|placement|vacanc\w+|position|earn|candidate)\b/i },
       { re: /\b(?:interview|hr|offer letter)\b[^.]{0,40}\b(?:whatsapp|telegram)\b/i, label: "interview over chat app", w: 8 },
       { re: /\b(?:internship|job)\b[^.]{0,60}\b(?:immediate joining|limited seats|only \d+ seats)\b/i, label: "urgency in hiring", w: 6 },
       { re: /\b(?:send|share)\s+(?:your\s+)?(?:aadhaar|pan|bank details|account number)\b/i, label: "asks for ID or bank details up front", w: 10 },
@@ -41,6 +49,7 @@ const CATEGORIES = [
       { re: /\b(?:you(?:'ve| have)? won|congratulations[^.]{0,30}\bwon|lucky (?:winner|draw)|jackpot)\b/i, label: "you have won", w: 12 },
       { re: /\b(?:lottery|lucky draw|kbc|prize money|mega prize)\b/i, label: "lottery or prize draw", w: 9 },
       { re: /\bclaim (?:your )?(?:prize|reward|gift)\b/i, label: "claim your prize", w: 8 },
+      { re: /(?:लॉटरी|इनाम|बधाई)[^।]{0,40}(?:जीत|मिल)|\b(?:lottery|inaam|lucky draw)\b[^.]{0,30}\b(?:jeet|jeeta|mila)\w*/i, label: "you have won", w: 12 },
       { re: /\b(?:processing fee|handling charges|customs duty|tax) [^.]{0,40}\b(?:to release|to claim|before delivery)\b/i, label: "fee to release the prize", w: 12 },
       { re: /\b(?:gift (?:card|voucher) worth|iphone|smartphone)\b[^.]{0,40}\b(?:won|winner|selected)\b/i, label: "high-value gift lure", w: 8 },
     ],
@@ -82,11 +91,18 @@ const CATEGORIES = [
       "A bank never asks for KYC, a PIN, an OTP or a UPI collect approval through a link or a call. Check any request inside your own bank app, and decline a collect request you did not start.",
     patterns: [
       { re: /\b(?:kyc|re-?kyc|know your customer)\b/i, label: "KYC", w: 9 },
+      { re: /(?:केवाईसी|के वाई सी)/i, label: "KYC", w: 9 },
+      { re: /\b(?:khata|account|card|yono|sim)\b[^.]{0,40}\b(?:band|block) (?:ho|kar|kiya|ho gaya|hone)\b/i, label: "account will be frozen", w: 12 },
+      { re: /(?:खाता|कार्ड|अकाउंट|सिम)[^।]{0,40}(?:बंद|ब्लॉक)/i, label: "account will be frozen", w: 12 },
+      { re: /\b(?:pan|aadhaar|aadhar|kyc)\b[^.]{0,25}\b(?:update|link|verify)\b[^.]{0,20}\b(?:kar(?:e|en|ein|o)|karein|now|today|turant|immediately)\b/i, label: "update PAN or KYC now", w: 12 },
+      { re: /\b(?:net ?banking|yono|mobile banking)\b[^.]{0,30}\b(?:is |has been |will be )?(?:locked|blocked|suspended|deactivated|expired?)\b/i, label: "netbanking is locked", w: 13 },
+      { re: /\b(?:otp|pin)\b[^.]{0,20}\b(?:batao|bataiye|batayein|bata do|bhejo|share karo|share karein)\b|(?:ओटीपी|पिन)[^।]{0,20}(?:बताएं|बताइए|भेजें)/i, label: "asks to share an OTP", w: 14 },
+      { re: /\breward points?\b[^.]{0,50}\b(?:expir\w+|redeem)\b/i, label: "reward points expiring", w: 9 },
       { re: /\b(?:upi|gpay|google pay|phonepe|paytm|bhim|vpa|collect request)\b/i, label: "UPI app named", w: 8 },
       { re: /\b(?:account|card)\b[^.]{0,40}\b(?:will be (?:frozen|blocked|suspended)|blocked)\b/i, label: "account will be frozen", w: 11 },
       { re: /\b(?:refund|reversal|cashback)\b[^.]{0,50}\b(?:share|enter|confirm|approve|accept)\b/i, label: "refund that needs approval", w: 12 },
       { re: /\b(?:rbi|reserve bank|npci|income tax refund)\b/i, label: "regulator named", w: 7 },
-      { re: /\b(?:approve|accept) (?:the |this )?(?:collect |payment )?request\b/i, label: "asks to approve a request", w: 14 },
+      { re: /\b(?:approve|accept) (?:the |this )?(?:upi )?(?:collect |payment )?request\b/i, label: "asks to approve a request", w: 14, needs: MONEY_IN },
       { re: /\benter (?:your )?upi (?:pin|m-?pin)\b/i, label: "asks for the UPI PIN", w: 14 },
       { re: /\bscan (?:this |the |below )?qr\b[^.]{0,90}\b(?:refund|payment|amount|upi|receive|credit|collect)\b/i, label: "scan a QR to receive money", w: 12 },
       { re: /\bshare (?:the )?otp\b/i, label: "asks to share an OTP", w: 14 },
@@ -151,6 +167,61 @@ const CATEGORIES = [
       { re: /\b(?:pay|settle)\b[^.]{0,30}\b(?:penalty|fine|challan|due)\b[^.]{0,40}\b(?:link|here|online)\b/i, label: "pay the fine by link", w: 12 },
     ],
   },
+  {
+    key: "arrest",
+    name: "Digital arrest scam",
+    weight: 1.3,
+    nextStep:
+      "There is no such thing as a digital arrest. No police force, CBI, ED, customs or court questions anyone on a video call or takes money to clear a name. Hang up, tell someone you trust, and report it on 1930.",
+    patterns: [
+      { re: /\bdigital(?:ly)? arrest(?:ed)?\b|डिजिटल अरेस्ट/i, label: "digital arrest", w: 16, unless: /\b(?:awareness|beware of|no such thing as|stay safe from|what is)\b/i },
+      { re: /\b(?:cbi|ncb|narcotics|enforcement directorate|cyber ?(?:crime|cell)|customs|trai|police|crime branch)\b[^.]{0,60}\b(?:officer|department|inspector|calling|case|notice|investigation)\b/i, label: "claims to be police or an agency", w: 7 },
+      { re: /\b(?:parcel|package|courier|aadhaar|sim|account)\b[^.]{0,80}\b(?:drugs?|mdma|narcotics|illegal|money laundering|contraband)\b/i, label: "your name is tied to a crime", w: 12 },
+      { re: /\b(?:join|stay on|come on|attend)\b[^.]{0,30}\b(?:skype|video call|zoom|whatsapp call)\b/i, label: "stay on a video call", w: 9, needs: /\b(?:police|cbi|arrest|warrant|officer|court|customs|case)\b/i },
+      { re: /\b(?:do not|don'?t|dont) (?:tell|inform|contact|disclose (?:this )?to)\b[^.]{0,20}\b(?:anyone|anybody|family|bank)\b/i, label: "told to keep it secret", w: 10 },
+      { re: /\b(?:arrest warrant|non[- ]bailable|warrant (?:has been )?issued)\b|गिरफ्तारी वारंट|गिरफ़्तारी/i, label: "arrest warrant", w: 11 },
+    ],
+  },
+  {
+    key: "utility",
+    name: "Electricity or gas disconnection scam",
+    weight: 1.3,
+    nextStep:
+      "Do not call the number in the message. Check the bill in your electricity board's own app or on the number printed on an old bill. No board cuts supply the same night over a text.",
+    patterns: [
+      { re: /\b(?:electricity|power|light|bijli|gas)\b[^.]{0,60}\b(?:disconnect(?:ed|ion)?|cut(?: off)?|kat (?:jay?ega|jay?egi|diya jay?ega)|band ho)\b/i, label: "supply will be cut", w: 13 },
+      { re: /(?:बिजली|गैस)[^।]{0,60}(?:काट|कट जाए|बंद)/i, label: "supply will be cut", w: 13 },
+      { re: /\b(?:previous|last) month(?:'s)? bill\b[^.]{0,30}\bnot (?:been )?(?:updated|paid)\b/i, label: "last bill not updated", w: 10 },
+      { re: /\b(?:electricity|power|bijli|lineman)\b[^.]{0,20}\b(?:officer|adhikari|department)\b|बिजली (?:अधिकारी|विभाग)|अधिकारी (?:को|से)[^।]{0,20}(?:कॉल|संपर्क)/i, label: "call the officer", w: 8 },
+      { re: /\b(?:tonight|aaj raat)\b|आज रात/i, label: "tonight", w: 5 },
+    ],
+  },
+  {
+    key: "apk",
+    name: "Fake app install (APK) scam",
+    weight: 1.3,
+    nextStep:
+      "Do not install it. An app file sent in a message can read your OTPs and drain your account. Banks and government schemes publish apps only on the Play Store or App Store.",
+    patterns: [
+      { re: /\b[\w-]+\.apk\b/i, label: "app file sent in a message", w: 14 },
+      { re: /\b(?:install|download)\b[^.]{0,30}\b(?:app|application|apk)\b[^.]{0,40}\b(?:receive|claim|get|update|kyc|verify|payment|subsidy)\b/i, label: "install an app to get money", w: 9 },
+      { re: /\b(?:pm[- ]?kisan|pm awas|ladli behna|ayushman|subsidy|yojana)\b|(?:योजना|सब्सिडी)/i, label: "government scheme named", w: 6 },
+      { re: /\b(?:shaadi|wedding|marriage)\b[^.]{0,30}\b(?:invitation|card|invite)\b[^.]{0,30}\.apk/i, label: "wedding card as an app", w: 14 },
+    ],
+  },
+  {
+    key: "family",
+    name: "Fake family or friend emergency",
+    weight: 1.2,
+    nextStep:
+      "Call the person on the number you already have for them. If you cannot reach them, ask a question only they could answer before sending anything.",
+    patterns: [
+      { re: /\b(?:this is my (?:new|temporary) (?:number|phone)|my phone (?:is |got )?(?:broke|broken|lost|damaged)|lost my phone|naya number)\b/i, label: "new number, old phone gone", w: 10 },
+      { re: /\b(?:hi|hello|hey) (?:mum|mom|dad|papa|mummy|uncle|aunty)\b/i, label: "family greeting", w: 5 },
+      { re: /\b(?:accident|hospital|police station|emergency)\b[^.]{0,80}\b(?:send|transfer|need|bhej(?:o|do)?)\b[^.]{0,30}(?:money|paise|rs|\u20b9|urgent)/i, label: "emergency that needs money", w: 13 },
+      { re: /\b(?:send|transfer|pay|lend|bhej)\w*\b[^.]{0,40}\b(?:urgent(?:ly)?|right now|abhi|immediately)\b/i, label: "send money now", w: 6 },
+    ],
+  },
 ];
 
 /** Threshold below which a category is not reported at all. */
@@ -170,7 +241,8 @@ function quoteFor(text, re) {
  * @returns {{primary: object|null, all: object[]}}
  */
 export function detectScams(parts) {
-  const subject = String(parts.subject || "");
+  // Placeholders the hosts add for messages without a subject are not evidence.
+  const subject = String(parts.subject || "").replace(/^\((?:screenshot|message|no subject)\)$/, "");
   const body = String(parts.bodyText || "");
   const text = `${subject}\n${body}`;
 
@@ -180,6 +252,8 @@ export function detectScams(parts) {
     let raw = 0;
     for (const p of cat.patterns) {
       if (!p.re.test(text)) continue;
+      if (p.needs && !p.needs.test(text)) continue;
+      if (p.unless && p.unless.test(text)) continue;
       hits.push({ label: p.label, weight: p.w, quote: quoteFor(text, p.re) });
       raw += p.w;
     }

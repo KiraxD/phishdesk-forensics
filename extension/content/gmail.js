@@ -87,7 +87,9 @@
     if (key === STATE.key) return;
     STATE.key = key;
 
-    if (!STATE.handle || !STATE.root?.isConnected) {
+    // One banner at a time, directly above the message it is about.
+    if (!STATE.handle || STATE.handle.root.nextElementSibling !== body) {
+      STATE.handle?.remove();
       STATE.handle = window.PhishDeskBanner.mount(body, {
         onDismiss() {
           STATE.handle = null;

@@ -29,6 +29,27 @@ export function senderKey(fromAddress) {
   return a || "";
 }
 
+/** A display name specific enough to recognise somebody by. */
+function nameKey(name) {
+  const n = String(name || "").trim().toLowerCase().replace(/\s+/g, " ");
+  return n.length >= 5 && !n.includes("@") ? n : "";
+}
+
+/**
+ * The record to compare a message with: this address if it has written before,
+ * otherwise a known sender using the same display name from another address. The
+ * second case is how an impostor shows up, because the address always differs.
+ * Returns an empty record for someone new, so "first contact" can be reported.
+ */
+export function findPrior(store, address, name) {
+  const key = senderKey(address);
+  if (!key) return null;
+  if (store?.[key]) return store[key];
+  const wanted = nameKey(name);
+  const twin = wanted && Object.values(store || {}).find((r) => r?.count && nameKey(r.name) === wanted);
+  return twin || newRecord(key);
+}
+
 /** An empty record for a sender seen for the first time. */
 export function newRecord(key, now = Date.now()) {
   return {
@@ -68,6 +89,7 @@ export function updateRecord(record, obs, now = Date.now()) {
   return {
     v: RECORD_VERSION,
     key,
+    name: String(obs.fromName || r.name || "").slice(0, 80),
     firstSeen: r.firstSeen || now,
     lastSeen: now,
     count,
@@ -112,18 +134,19 @@ export function evaluateHistory(record, obs) {
 
   const known = (record.domains || []).filter(Boolean);
   const domain = String(obs.fromDomain || "").toLowerCase();
-  if (known.length && domain && !known.includes(domain)) {
+  if (record.key !== senderKey(obs.fromAddress) && known.length && domain && !known.includes(domain)) {
     hits.push({
       key: "senderDomainChanged",
       category: "history",
-      title: `Sender has written before from ${known[0]}, now from ${domain}`,
-      detail: `This device has received ${record.count} earlier message${record.count === 1 ? "" : "s"} from ${senderKey(obs.fromAddress)}, sent from ${known.slice(0, 3).join(", ")}. This one comes from ${domain}. The same mailbox address cannot move between domains: a different domain under the same address is either a forgery or a lookalike of the one you know.`,
+      title: `Same name as a sender you know, different address (${domain})`,
+      detail: `"${record.name}" has written to this device before from ${record.key}. This message uses the same name but comes from ${senderKey(obs.fromAddress)}. People do change address, and impostors copy names, so confirm it on a channel you already use.`,
       evidence: {
         kind: "text",
         ref: "local history",
-        text: `known domain${known.length === 1 ? "" : "s"}: ${known.slice(0, 3).join(", ")}\nthis message: ${domain}`,
+        text: `known: ${record.key}\nthis message: ${senderKey(obs.fromAddress)}`,
       },
     });
+    return { hits, isFirst: false }; // the rest compares habits of the same address
   }
 
   // A tone shift: the sender was calm before and is rushing the reader now, or

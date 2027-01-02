@@ -32,7 +32,7 @@ class PhishDeskNotificationListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val n = sbn ?: return
         if (sbn.packageName !in WATCHED) return
-        val text = extractText(n) ?: return
+        val text = extractText(n.notification) ?: return
         if (text.length < 20) return
 
         CoreEngine.analyze(applicationContext, text) { verdict ->

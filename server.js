@@ -20,6 +20,7 @@ const app = createApp();
 // Seed history with one of each sample on first boot (empty store only), so the
 // History screen shows the range of verdicts. Idempotent: only when empty.
 function seedHistoryIfEmpty() {
+  if (!config.apiToken) return; // nothing is stored without an owner
   try {
     if (listReports(1).length > 0) return;
     for (const key of ["clean", "suspicious", "phish"]) {
