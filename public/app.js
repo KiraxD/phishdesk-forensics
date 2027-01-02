@@ -937,13 +937,13 @@ async function renderHistory() {
   const hist = historyList();
   const rows = hist.map((rep) => {
     const res = rep.result || {};
-    return { id: rep.id, createdAt: rep.createdAt, verdict: res.verdict || "suspicious", confidence: res.confidence ?? 0,
+    return { id: rep.id, createdAt: rep.createdAt, label: res.verdict ? verdictLabel(res.verdict, res) : "", verdict: res.verdict && upiOnly(res) ? "suspicious" : res.verdict || "suspicious", confidence: res.confidence ?? 0,
       subject: rep.title || res.parsed?.subject || "(no subject)", from: res.parsed?.from?.address || rep.from || "Pasted message" };
   }).map((h) => `
     <button class="hist-item" data-hid="${esc(h.id)}">
       <span class="hist-dot ${h.verdict}"></span>
       <span class="hist-body"><span class="hist-subj">${esc(h.subject)}</span><span class="hist-meta">${esc(h.from)} · ${fmtDate(h.createdAt)}</span></span>
-      <span class="hist-verdict">${{ phishing: "Likely scam", suspicious: "Suspicious", clean: "Looks clean" }[h.verdict] || ""}</span>
+      <span class="hist-verdict">${esc(h.label)}</span>
     </button>`).join("");
   paint("history", `
     <h1 class="title">History</h1>

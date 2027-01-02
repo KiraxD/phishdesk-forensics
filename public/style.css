@@ -331,7 +331,7 @@ h1.title { font-size: clamp(38px, 11vw, 54px); font-weight: 750; font-stretch: 8
 .hist-body { min-width: 0; flex: 1; display: block; }
 .hist-subj { display: block; font-size: 16px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hist-meta { display: block; font-size: 14px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
-.hist-verdict { font-size: 14.5px; color: var(--ink-2); flex: none; text-transform: capitalize; }
+.hist-verdict { font-size: 14.5px; color: var(--ink-2); flex: none; }
 
 /* ---------- empty / loader ---------- */
 .empty { text-align: center; padding: 48px 20px; color: var(--ink-3); }
